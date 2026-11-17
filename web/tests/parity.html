@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>parity</title>
+</head>
+<body>
+  <pre id="out">…</pre>
+  <script type="module">
+    // Downloads one real public pack into memory and lists path, size and MD5 of every file,
+    // to compare with the desktop app's download of the same pack (?pack=ID&artist=ID).
+    import { Api, Sources } from "../js/api.js";
+    import { Downloader } from "../js/downloader.js";
+    import { md5 } from "../js/md5.js";
+    import { MemoryFolder } from "../js/storage.js";
+
+    const params = new URLSearchParams(location.search);
+    const api = new Api();
+    const packs = await api.listCollections(Sources.DiiCa, params.get("artist"));
+    const pack = packs.find((p) => p.id === params.get("pack"));
+    const root = new MemoryFolder();
+    const stats = await new Downloader({ api }).downloadCollections([pack], root, () => {});
+    const lines = [...root.files()].map(([path, bytes]) => `${path}\t${bytes.length}\t${md5(bytes)}`).sort();
+    document.getElementById("out").textContent = JSON.stringify(stats) + "\n" + lines.join("\n");
+    document.title = "done";
+  </script>
+</body>
+</html>

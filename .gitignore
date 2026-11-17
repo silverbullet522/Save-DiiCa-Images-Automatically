@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+*.mitm
+*.flow
+*.flows
+responses/
+images/
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore
+*.apk
+
+# API captures (may contain account data) and the capture tool environment
+captures/
+.venv-capture/

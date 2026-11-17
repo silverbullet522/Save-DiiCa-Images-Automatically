@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DiiCa 图鉴测试</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; color: #20343f; background: #fff; }
+    li { list-style: none; }
+    .fail { color: #d8344a; white-space: pre-wrap; }
+    #summary { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <p id="summary">运行中…</p>
+  <ul id="results"></ul>
+  <script type="module">
+    import { runAll } from "./all.js";
+    const list = document.getElementById("results");
+    const { total, failed } = await runAll((name, error) => {
+      const row = document.createElement("li");
+      row.textContent = `${error ? "FAIL" : "ok"} ${name}${error ? "\n    " + (error.stack ?? error) : ""}`;
+      if (error) row.className = "fail";
+      list.append(row);
+    });
+    document.getElementById("summary").textContent = `${total - failed}/${total} passed`;
+    document.title = failed ? "FAIL" : "PASS";
+  </script>
+</body>
+</html>

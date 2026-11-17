@@ -1,0 +1,259 @@
+// Routes, top bar, bottom dock and dialogs. Routes are hash links, so any page can be opened
+// or reloaded directly: #/ · #/a/<artist> · #/a/<artist>/p/<pack> · …/c/<card>
+import { fill, h, iconButton } from "./dom.js";
+import {
+  cancelDownload, chooseFolder, dismissDownload, restoreFolder, save, setMode, status,
+} from "./download.js";
+import { canPickFolder } from "./storage.js";
+import { refreshCatalog, state, subscribe } from "./state.js";
+import { artistsView } from "./views/artists.js";
+import { detailView } from "./views/detail.js";
+import { packsView } from "./views/packs.js";
+import { previewView } from "./views/preview.js";
+
+const enc = encodeURIComponent;
+const dec = (value) => (value == null ? null : decodeURIComponent(value));
+
+function parse(hash) {
+  const match = /^#\/a\/([^/]+)(?:\/p\/([^/]+)(?:\/c\/([^/]+))?)?\/?$/.exec(hash);
+  if (!match) return { artistKey: null, packId: null, itemId: null };
+  return { artistKey: dec(match[1]), packId: dec(match[2]), itemId: dec(match[3]) };
+}
+
+const linkTo = ({ artistKey, packId, itemId }) =>
+  !artistKey ? "#/" : `#/a/${enc(artistKey)}${packId ? `/p/${enc(packId)}${itemId ? `/c/${enc(itemId)}` : ""}` : ""}`;
+
+let depth = history.state?.depth ?? 0;
+history.scrollRestoration = "manual";
+
+function navigate(route, replace = false) {
+  const hash = linkTo(route);
+  if (replace) history.replaceState({ depth }, "", hash);
+  else {
+    depth += 1;
+    history.pushState({ depth }, "", hash);
+  }
+  render();
+}
+
+function back() {
+  const route = parse(location.hash);
+  if (depth > 0) history.back();
+  else navigate({ artistKey: route.itemId || route.packId ? route.artistKey : null, packId: route.itemId ? route.packId : null }, true);
+}
+
+window.addEventListener("popstate", (event) => {
+  depth = event.state?.depth ?? 0;
+  render();
+});
+
+// ---- top bar ---------------------------------------------------------------------------
+const main = document.getElementById("main");
+const backButton = iconButton("back", "返回", back);
+const logo = h("img", { class: "logo", src: "icons/icon-192.png", alt: "" });
+const title = h("span", { class: "topbar-title" });
+const installButton = iconButton("install", "安装应用", installApp, { hidden: true });
+const refreshButton = iconButton("refresh", "刷新列表", refreshCatalog);
+const saveButton = iconButton("folder", "保存位置", openSaveDialog);
+document.getElementById("topbar").append(h("div", { class: "topbar-inner" },
+  backButton, logo, title, h("span", { class: "grow" }), installButton, refreshButton, saveButton));
+
+// ---- dock: selection actions and download progress --------------------------------------
+const dock = document.getElementById("dock");
+const selection = h("div", { class: "dock-selection" });
+const progressFill = h("span", { class: "progress-fill" });
+const progressBar = h("span", { class: "progress" }, progressFill);
+const statusText = h("span", { class: "status-text" });
+const statusCount = h("span", { class: "status-count" });
+const statusActions = h("span", { class: "status-actions" });
+const statusRow = h("div", { class: "download-status" },
+  progressBar, h("div", { class: "status-line" }, statusText, statusCount, statusActions));
+dock.append(h("div", { class: "dock-inner" }, selection, statusRow));
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--dock-height", `${dock.hidden ? 0 : dock.offsetHeight}px`);
+}).observe(dock);
+
+function updateDock(view) {
+  const bar = view?.bar ?? null;
+  if (selection.firstChild !== bar) fill(selection, bar);
+  selection.hidden = !bar;
+  statusRow.hidden = !status.message;
+  if (status.message) {
+    statusText.textContent = status.message;
+    statusText.title = status.message;
+    statusCount.textContent = status.running && status.total > 0 ? `（${status.done}/${status.total}）` : "";
+    progressBar.hidden = !status.running;
+    progressBar.classList.toggle("indeterminate", status.running && status.total === 0);
+    progressFill.style.width = status.total > 0 ? `${Math.min(100, (status.done / status.total) * 100)}%` : "0%";
+    fill(statusActions,
+      status.running ? h("button", { class: "text-button", type: "button", text: "取消", onclick: cancelDownload }) : null,
+      !status.running && status.failures.length
+        ? h("button", { class: "text-button", type: "button", text: "查看失败", onclick: openFailures }) : null,
+      !status.running ? h("button", { class: "text-button", type: "button", text: "关闭", onclick: dismissDownload }) : null);
+  }
+  dock.hidden = selection.hidden && statusRow.hidden;
+  document.documentElement.style.setProperty("--dock-height", `${dock.hidden ? 0 : dock.offsetHeight}px`);
+}
+
+// ---- views -----------------------------------------------------------------------------
+const views = new Map();
+let shown = null;
+let preview = null;
+
+function viewFor(key, make) {
+  let view = views.get(key);
+  if (!view) {
+    view = make();
+    view.key = key;
+    view.scrollY = 0;
+    view.el.hidden = true;
+    main.append(view.el);
+    views.set(key, view);
+  }
+  return view;
+}
+
+function render() {
+  const route = parse(location.hash);
+  const chain = ["artists"];
+  if (route.artistKey) chain.push(`packs|${route.artistKey}`);
+  if (route.artistKey && route.packId) chain.push(`detail|${route.artistKey}|${route.packId}`);
+  for (const [key, view] of views) {
+    if (!chain.includes(key)) {
+      view.destroy?.();
+      view.el.remove();
+      views.delete(key);
+    }
+  }
+  const key = chain.at(-1);
+  const view = viewFor(key, () => {
+    if (key === "artists") return artistsView({ open: (artist) => navigate({ artistKey: artist.key }) });
+    if (key.startsWith("packs|")) {
+      return packsView({ artistKey: route.artistKey, openPack: (pack) => navigate({ artistKey: route.artistKey, packId: pack.id }) });
+    }
+    return detailView({
+      artistKey: route.artistKey,
+      packId: route.packId,
+      openCard: (item) => navigate({ ...route, itemId: item.id }),
+    });
+  });
+  if (shown !== view) {
+    if (shown && views.has(shown.key)) {
+      shown.scrollY = window.scrollY;
+      shown.el.hidden = true;
+    }
+    view.el.hidden = false;
+    shown = view;
+    view.update();
+    window.scrollTo(0, view.scrollY);
+  }
+
+  const previewKey = route.itemId ? `${route.artistKey}|${route.packId}` : null;
+  if (preview && preview.key !== previewKey) {
+    preview.destroy();
+    preview.el.remove();
+    preview = null;
+  }
+  if (previewKey && !preview) {
+    preview = previewView({
+      artistKey: route.artistKey,
+      packId: route.packId,
+      itemId: route.itemId,
+      close: back,
+      onItem: (itemId) => history.replaceState({ depth }, "", linkTo({ ...parse(location.hash), itemId })),
+    });
+    preview.key = previewKey;
+    document.body.append(preview.el);
+  }
+  document.documentElement.classList.toggle("preview-open", !!preview);
+  update();
+}
+
+function update() {
+  const route = parse(location.hash);
+  const atRoot = !route.artistKey;
+  backButton.hidden = atRoot;
+  logo.hidden = !atRoot;
+  refreshButton.hidden = !atRoot;
+  title.textContent = atRoot ? "DiiCa 图鉴" : shown?.title() ?? "";
+  title.classList.toggle("brand", atRoot);
+  document.title = atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;
+  shown?.update();
+  preview?.update();
+  updateDock(shown);
+}
+
+subscribe(update);
+
+// ---- dialogs ---------------------------------------------------------------------------
+function dialog(heading, ...content) {
+  const element = h("dialog", { class: "sheet" },
+    h("h2", { class: "dialog-title", text: heading }), ...content,
+    h("form", { method: "dialog", class: "dialog-actions" }, h("button", { class: "button", text: "关闭" })));
+  element.addEventListener("close", () => element.remove());
+  document.body.append(element);
+  element.showModal();
+  return element;
+}
+
+function openSaveDialog() {
+  if (!canPickFolder()) {
+    dialog("保存位置", h("p", { class: "dialog-text", text: "每个卡包保存为一个 ZIP 文件，解压后为 艺人/[公开日期]卡包名 文件夹。" }));
+    return;
+  }
+  const folderName = h("span", { class: "muted" });
+  const option = (mode, label, ...extra) => h("label", { class: "option" },
+    h("input", { type: "radio", name: "save-mode", value: mode, checked: save.mode === mode, onchange: () => setMode(mode) }),
+    h("span", { class: "option-text" }, h("span", { text: label }), ...extra));
+  const choose = h("button", { class: "button outline small", type: "button", text: "选择文件夹",
+    onclick: async () => {
+      if (await chooseFolder()) refresh();
+    } });
+  const element = dialog("保存位置",
+    option("folder", "保存到文件夹", folderName, choose),
+    option("zip", "每个卡包下载为 ZIP"));
+  const refresh = () => {
+    folderName.textContent = save.folder ? save.folder.name : "未选择";
+    element.querySelectorAll("input").forEach((input) => { input.checked = input.value === save.mode; });
+  };
+  refresh();
+}
+
+function openFailures() {
+  dialog("部分图片未下载", h("ul", { class: "failure-list" }, status.failures.map((line) => h("li", { text: line }))));
+}
+
+// ---- install and offline shell ------------------------------------------------------------
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  installButton.hidden = false;
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  installButton.hidden = true;
+});
+async function installApp() {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  installButton.hidden = true;
+}
+
+window.addEventListener("beforeunload", (event) => {
+  if (status.running) event.preventDefault();
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+window.addEventListener("online", () => {
+  if (!state.artists.length && !state.catalogLoading) refreshCatalog();
+});
+
+restoreFolder();
+render();
+refreshCatalog();
