@@ -23,6 +23,10 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   let showBack = false;
 
   const image = h("img", { class: "preview-image", alt: "", draggable: "false" });
+  // A tiny downsample of the already loaded image supplies the ambient colors.
+  // Display it without reading any pixels, so cross-origin thumbnails also work.
+  const ambient = h("canvas", { class: "preview-glow", width: 24, height: 24, "aria-hidden": "true" });
+  const glow = ambient.getContext("2d");
   const busy = spinner();
   const unavailable = h("p", { class: "preview-unavailable", role: "status", text: "暂时无法预览，请返回卡包查看。", hidden: true });
   const stage = h("div", { class: "preview-stage" }, image, busy, unavailable);
@@ -51,7 +55,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   const bottom = h("div", { class: "preview-bottom" },
     h("div", { class: "zoom-bar" }, fit, zoomOut, percent, zoomIn),
     h("div", { class: "nav-row" }, previous, h("span", { class: "grow" }), counter, flip, h("span", { class: "grow" }), next));
-  const el = h("div", { class: "preview", role: "dialog", "aria-modal": "true", "aria-label": "卡片预览" }, stage, top, bottom);
+  const el = h("div", { class: "preview", role: "dialog", "aria-modal": "true", "aria-label": "卡片预览" }, ambient, stage, top, bottom);
 
   // ---- image and zoom ----------------------------------------------------------------
   let natural = null; // { w, h } of the image shown
@@ -142,6 +146,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     rotateButton.disabled = fit.disabled = zoomOut.disabled = zoomIn.disabled = true;
     retry.hidden = true;
     busy.hidden = false;
+    glow?.clearRect(0, 0, ambient.width, ambient.height);
     image.alt = item.title;
     image.style.visibility = "hidden";
     const reveal = (source, isFull) => {
@@ -150,6 +155,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
       full = isFull;
       image.src = source.src;
       image.style.visibility = "visible";
+      glow?.drawImage(source, 0, 0, ambient.width, ambient.height);
       rotateButton.disabled = false;
       if (isFull) busy.hidden = true;
       setFit();

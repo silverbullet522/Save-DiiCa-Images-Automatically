@@ -1,6 +1,7 @@
 // App state, as GalleryViewModel.kt: artists first, each artist's packs on demand, cards page by page.
 import { Api, DownloadError, Sources, isAbort } from "./api.js";
 import { itemMatches, orderArtists, sortPacks } from "./catalog.js";
+import { galleryPreferences } from "./preferences.js";
 
 export const api = new Api();
 
@@ -27,6 +28,8 @@ export function emit() {
 const message = (error) => (error instanceof DownloadError ? error.message : `意外错误：${error?.message ?? error}`);
 
 export const state = {
+  preferences: galleryPreferences(),
+  temporaryPreferences: false,
   artists: [],
   catalogLoading: false,
   /** Source name → error message. */
@@ -35,6 +38,15 @@ export const state = {
   selectedItems: new Map(),
   filters: new Map(),
 };
+
+export function preferenceChanged(saved) {
+  state.temporaryPreferences = !saved;
+  emit();
+}
+
+export function toggleFavorite(artistKey) {
+  preferenceChanged(state.preferences.toggleFavorite(artistKey));
+}
 
 const catalog = new Map();
 let packLists = new Map();

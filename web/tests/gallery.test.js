@@ -1,9 +1,85 @@
-import { filterArtists } from "../js/catalog.js";
+import { artistResults, filterArtists, rarityTier } from "../js/catalog.js";
+import { galleryPreferences } from "../js/preferences.js";
 import { previewMetrics } from "../js/views/preview.js";
 import { clearSelectedItems, clearSelectedPacks, selectedItems, selectedPacks, toggleItem, togglePack } from "../js/state.js";
 import { assertEqual, assertTrue, test } from "./harness.js";
 
 const artists = [{ name: "ペイトン 尚未" }, { name: "LIELLA" }, { name: "Ｌｉｙｕｕ" }];
+
+function memorySettings(seed = {}) {
+  const values = new Map(Object.entries(seed));
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+}
+
+test("new profiles follow the system, a chosen theme and layout survive reopening", () => {
+  const storage = memorySettings();
+  const first = galleryPreferences(storage);
+  assertEqual(first.theme, "system");
+  assertEqual(first.layout, "grid");
+  assertEqual(first.resolvedTheme(false), "light");
+  assertEqual(first.resolvedTheme(true), "dark");
+  assertTrue(first.setLayout("list"));
+  assertTrue(first.setTheme("dark"));
+  const second = galleryPreferences(storage);
+  assertEqual(second.layout, "list");
+  assertEqual(second.resolvedTheme(false), "dark");
+  second.setTheme("light");
+  assertEqual(second.resolvedTheme(true), "light");
+  second.setTheme("system");
+  assertEqual(galleryPreferences(storage).resolvedTheme(true), "dark");
+});
+
+test("favorites use source and artist ID, work with search and survive a partial refresh", () => {
+  const storage = memorySettings();
+  const preferences = galleryPreferences(storage);
+  const catalog = [
+    { key: "DiiCa:x", name: "Ｌｉｖｅ" },
+    { key: "Liella:x", name: "LIELLA" },
+    { key: "Liyuu:y", name: "LIYUU" },
+  ];
+  preferences.toggleFavorite("Liyuu:y");
+  preferences.toggleFavorite("DiiCa:x");
+  assertEqual(artistResults(catalog.slice(0, 2), "", preferences).favorites, [catalog[0]]);
+  assertEqual(preferences.favoriteCount, 2);
+  const reloaded = galleryPreferences(storage);
+  assertEqual(artistResults(catalog, "Ｌ i", reloaded), { all: catalog, favorites: [catalog[0], catalog[2]] });
+  assertEqual(artistResults(catalog, "EL", reloaded), { all: [catalog[1]], favorites: [] });
+  reloaded.toggleFavorite("DiiCa:x");
+  assertEqual(artistResults(catalog, "", galleryPreferences(storage)).favorites, [catalog[2]]);
+});
+
+test("damaged preferences fall back independently and invalid values are ignored", () => {
+  const storage = memorySettings({ "diica.theme": "dark", "diica.layout": "unknown", "diica.favorites": "{" });
+  const preferences = galleryPreferences(storage);
+  assertEqual(preferences.layout, "grid");
+  assertTrue(!preferences.isFavorite("DiiCa:x"));
+  assertTrue(!preferences.setTheme("invalid"));
+  assertEqual(preferences.theme, "dark");
+  storage.setItem("diica.favorites", JSON.stringify([1, null, "", "DiiCa:x"]));
+  const recovered = galleryPreferences(storage);
+  assertTrue(recovered.isFavorite("DiiCa:x"));
+  assertTrue(!recovered.isFavorite(1));
+  assertTrue(!recovered.isFavorite(""));
+});
+
+test("when storage is unavailable changes still apply for the current session", () => {
+  const unavailable = () => { throw new Error("storage disabled"); };
+  const preferences = galleryPreferences({ getItem: unavailable, setItem: unavailable });
+  assertTrue(!preferences.setTheme("light"));
+  assertTrue(!preferences.setLayout("list"));
+  assertTrue(!preferences.toggleFavorite("DiiCa:x"));
+  assertEqual(preferences.resolvedTheme(true), "light");
+  assertEqual(preferences.layout, "list");
+  assertTrue(preferences.isFavorite("DiiCa:x"));
+});
+
+test("localized rarity names and short codes share badge colors", () => {
+  const names = ["リミテッド", "Limited", "ウルトラレア", "ＵＲ", "Super Rare", "スーパーレア", "レア", "R", "Normal", "Unknown", null];
+  assertEqual(names.map(rarityTier), ["limited", "limited", "ultra", "ultra", "super", "super", "rare", "rare", "normal", "normal", "normal"]);
+});
 
 test("rotating a portrait card refits it to a wide preview and updates pan limits", () => {
   const image = { w: 600, h: 900 };

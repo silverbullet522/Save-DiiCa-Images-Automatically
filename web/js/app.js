@@ -1,11 +1,11 @@
 // Routes, top bar, bottom dock and dialogs. Routes are hash links, so any page can be opened
 // or reloaded directly: #/ · #/a/<artist> · #/a/<artist>/p/<pack> · …/c/<card>
-import { fill, h, iconButton } from "./dom.js";
+import { fill, h, icon, iconButton, setChecked } from "./dom.js";
 import {
   cancelDownload, chooseFolder, dismissDownload, restoreFolder, save, setMode, status,
 } from "./download.js";
 import { canPickFolder } from "./storage.js";
-import { refreshCatalog, state, subscribe } from "./state.js";
+import { preferenceChanged, refreshCatalog, state, subscribe } from "./state.js";
 import { artistsView } from "./views/artists.js";
 import { detailView } from "./views/detail.js";
 import { packsView } from "./views/packs.js";
@@ -56,12 +56,60 @@ const title = h("span", { class: "topbar-title" });
 const installButton = iconButton("install", "安装应用", installApp, { hidden: true });
 const refreshButton = iconButton("refresh", "刷新列表", refreshCatalog);
 const saveButton = iconButton("folder", "保存位置", openSaveDialog);
+const themeControl = themePicker();
+const storageNotice = h("p", {
+  class: "storage-notice", hidden: true, role: "status", text: "浏览器无法保存偏好设置，这次更改仅在当前页面生效。",
+});
 refreshButton.classList.add("refresh");
 installButton.append(h("span", { text: "安装应用" }));
 saveButton.classList.add("save-location");
 saveButton.append(h("span", { text: "保存位置" }));
 topbar.append(h("div", { class: "topbar-inner" },
-  backButton, logo, title, h("span", { class: "grow" }), installButton, refreshButton, saveButton));
+  backButton, logo, title, h("span", { class: "grow" }), installButton, refreshButton, themeControl, saveButton),
+  storageNotice);
+
+function themePicker() {
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const modes = { light: ["sun", "日间"], dark: ["moon", "夜间"], system: ["system", "跟随系统"] };
+  const panel = h("div", { id: "themes", class: "theme-panel", role: "group", "aria-label": "主题", hidden: true });
+  const trigger = iconButton("sun", "切换主题", () => open(panel.hidden), { "aria-controls": "themes", "aria-expanded": "false" });
+  const picker = h("div", { class: "theme-control" }, trigger, panel);
+  for (const [key, [symbol, label]] of Object.entries(modes)) {
+    panel.append(h("button", { type: "button", value: key, onclick: () => {
+      preferenceChanged(state.preferences.setTheme(key));
+      apply();
+      open(false);
+      trigger.focus();
+    } }, icon(symbol), label, icon("check")));
+  }
+  function open(visible) {
+    panel.hidden = !visible;
+    trigger.setAttribute("aria-expanded", String(visible));
+  }
+  function apply() {
+    const theme = state.preferences.resolvedTheme(system.matches);
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#121424" : "#faf8ff";
+    fill(trigger, icon(modes[theme][0]));
+    trigger.title = `切换主题（${modes[state.preferences.theme][1]}）`;
+    for (const choice of panel.children) setChecked(choice, choice.value === state.preferences.theme);
+  }
+  system.addEventListener("change", apply);
+  document.addEventListener("pointerdown", (event) => {
+    if (!panel.hidden && !picker.contains(event.target)) open(false);
+  });
+  picker.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !picker.contains(event.relatedTarget)) open(false);
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      open(false);
+      trigger.focus();
+    }
+  });
+  apply();
+  return picker;
+}
 
 // ---- dock: selection actions and download progress --------------------------------------
 const dock = document.getElementById("dock");
@@ -197,6 +245,7 @@ function update() {
   logo.hidden = !atRoot;
   refreshButton.hidden = !atRoot;
   refreshButton.disabled = state.catalogLoading;
+  storageNotice.hidden = !state.temporaryPreferences;
   title.textContent = atRoot ? "DiiCa 图鉴" : shown?.title() ?? "";
   title.classList.toggle("brand", atRoot);
   document.title = atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;

@@ -6,7 +6,7 @@
 
 | 目录 / 文件 | 内容 |
 | --- | --- |
-| `downloader.py`、`gallery_ui.py`、`gallery_art.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
+| `downloader.py`、`gallery_ui.py`、`gallery_art.py`、`gallery_preferences.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
 | `android/` | 安卓版（Kotlin + Jetpack Compose） |
 | `web/` | 网页版（原生 JavaScript 模块，无需构建，可安装为 PWA） |
 | `tests/` | Windows 版单元测试 |
@@ -15,7 +15,9 @@
 
 三个版本的接口请求、文件命名、卡背与跳过规则相同，修改时请同步：`downloader.py` ↔ `android/.../data`、`android/.../download` ↔ `web/js`。
 
-首页插画使用同一份 WebP。替换 `assets/collection-stage.webp` 时，也请同步 `web/icons/collection-stage.webp` 和 `android/app/src/main/res/drawable-nodpi/collection_stage.webp`。网页和安卓可分别独立部署和构建。
+首页的日间与夜间插画分别是 `assets/collection-stage.webp` 和 `assets/collection-night.webp`。替换插画时，请同步更新 `web/icons/` 下的同名文件和 `android/app/src/main/res/drawable-nodpi/` 下的 `collection_stage.webp`、`collection_night.webp`。网页和安卓可分别独立部署和构建。
+
+主题、布局与艺人收藏独立保存在各端。Windows 使用 `%LOCALAPPDATA%\DiiCaDownloader\preferences.json`，安卓使用名为 `gallery` 的 SharedPreferences，网页使用带 `diica.` 前缀的 localStorage 键。收藏以来源和艺人 ID 区分，某个来源暂时不可用时仍保留相应的收藏。
 
 ## 数据来源
 

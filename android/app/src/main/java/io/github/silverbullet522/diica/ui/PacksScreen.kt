@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,13 +35,21 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.silverbullet522.diica.R
+import io.github.silverbullet522.diica.data.ArtistRecord
 import io.github.silverbullet522.diica.data.Collection
 import io.github.silverbullet522.diica.data.formatPublicDate
 
@@ -101,18 +108,7 @@ fun PacksScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                val colors = MaterialTheme.colorScheme
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                    .background(Brush.horizontalGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)))
-                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(72.dp))
-                    Spacer(Modifier.width(14.dp))
-                    SectionTitle(artist.name, when {
-                        packState.packs != null -> "共 ${packs.size} 个卡包"
-                        packState.loading -> "正在读取卡包…"
-                        else -> null
-                    })
-                }
+                ArtistHeader(artist, packState)
             }
             packState.error?.let { error ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -139,6 +135,43 @@ fun PacksScreen(
                 PackCard(pack, pack.id in selected, onOpen = { onOpen(pack) },
                     onToggle = { viewModel.togglePack(artistKey, pack.id) })
             }
+        }
+    }
+}
+
+@Composable
+private fun ArtistHeader(artist: ArtistRecord, state: PackListState) {
+    val colors = MaterialTheme.colorScheme
+    val packs = state.packs.orEmpty()
+    val cover = packs.firstOrNull()?.previewUri ?: artist.avatarUri
+    val dark = LocalGalleryDark.current
+    val background = if (dark) Color(0xFF292344) else Color(0xFFF2EAFF)
+    val glow = if (dark) Color(0xFF573250) else Color(0xFFFFD8EB)
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+        .background(Brush.horizontalGradient(listOf(background, glow)))) {
+        // Keep the names legible even on older Android versions where the blur is a no-op.
+        AsyncImage(model = cover, contentDescription = null, modifier = Modifier.matchParentSize().blur(12.dp),
+            contentScale = ContentScale.Crop, alpha = 0.5f)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+            0f to background, 0.55f to background.copy(alpha = 0.88f), 1f to glow.copy(alpha = 0.3f))))
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 18.dp, end = 10.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(76.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(13.dp), tint = colors.primary)
+                    Text("ARTIST", color = colors.primary, style = MaterialTheme.typography.labelSmall,
+                        letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(artist.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = colors.onSurface)
+                Text(when {
+                    state.packs != null -> "${packs.size} 个卡包 · ${packs.sumOf { it.itemCount }} 张卡片"
+                    state.error != null -> "卡包读取失败"
+                    else -> "正在读取卡包…"
+                }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            ArtistFavorite(artist)
         }
     }
 }

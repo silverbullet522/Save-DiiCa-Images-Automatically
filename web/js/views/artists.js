@@ -1,19 +1,29 @@
 // The root view stays mounted below packs and details, preserving search and scroll on return.
-import { filterArtists } from "../catalog.js";
-import { artwork, fill, h, icon, iconButton, notice, setArtwork, setChecked, syncList } from "../dom.js";
-import { refreshCatalog, state } from "../state.js";
+import { artistResults } from "../catalog.js";
+import {
+  artwork, favoriteButton, fill, h, icon, iconButton, notice, setArtwork, setChecked, syncList, updateFavorite,
+} from "../dom.js";
+import { preferenceChanged, refreshCatalog, state, toggleFavorite } from "../state.js";
 
 export function artistsView({ open }) {
+  const { preferences } = state;
   const count = h("span");
   const banner = h("header", { class: "collection-banner" },
-    h("div", { class: "stage-art", "aria-hidden": "true" },
-      h("img", { src: "icons/collection-stage.webp", alt: "", fetchpriority: "high" })),
-    h("div", { class: "star-trail", "aria-hidden": "true" }, icon("star"), icon("star"), icon("star")),
+    h("div", { class: "stage-art", "aria-hidden": "true" }),
+    h("div", { class: "ticket-stub", "aria-hidden": "true" },
+      icon("star"), h("span", { class: "barcode" }), icon("star")),
+    h("div", { class: "star-trail", "aria-hidden": "true" },
+      icon("star"), icon("star"), icon("star"), icon("star"), icon("star")),
     h("div", { class: "banner-copy" },
-      h("p", { class: "eyebrow", lang: "en" }, icon("star"), "DiiCa COLLECTION"),
+      h("p", { class: "eyebrow", lang: "en" }, icon("star"), "DiiCa LIVE"),
       h("h1", { text: "艺人图鉴" }),
       h("p", { class: "artist-count" }, icon("artists"), count)));
 
+  let favoritesOnly = false;
+  const allCount = h("span");
+  const favoriteCount = h("span");
+  const allButton = h("button", { type: "button", onclick: () => filter(false) }, "全部", allCount);
+  const favoritesButton = h("button", { type: "button", onclick: () => filter(true) }, icon("heart"), "收藏", favoriteCount);
   const search = h("input", {
     type: "search", placeholder: "搜索艺人", "aria-label": "搜索艺人", "aria-keyshortcuts": "/",
     autocomplete: "off", spellcheck: "false", enterkeyhint: "search", oninput: update,
@@ -21,9 +31,10 @@ export function artistsView({ open }) {
   const clear = iconButton("close", "清空搜索", clearQuery, { hidden: true });
   const shortcut = h("kbd", { text: "/", "aria-hidden": "true" });
   const matches = h("span", { class: "matches", role: "status" });
-  const gridButton = iconButton("grid", "网格视图", () => switchLayout(false));
-  const listButton = iconButton("list", "列表视图", () => switchLayout(true));
+  const gridButton = iconButton("grid", "网格视图", () => changeLayout("grid"));
+  const listButton = iconButton("list", "列表视图", () => changeLayout("list"));
   const tools = h("div", { class: "gallery-tools" },
+    h("div", { class: "artist-filters", role: "group", "aria-label": "筛选艺人" }, allButton, favoritesButton),
     h("form", { class: "artist-search", role: "search", onsubmit: (event) => {
       event.preventDefault();
       search.blur();
@@ -31,16 +42,21 @@ export function artistsView({ open }) {
     h("div", { class: "layout-picker", role: "group", "aria-label": "艺人显示方式" }, gridButton, listButton));
   const notices = h("div", { class: "notices" });
   const grid = h("div", { class: "artist-grid" });
+  const emptyTitle = h("h2", { role: "status" });
+  const emptyHint = h("p");
+  const reset = h("button", { class: "button", type: "button" });
   const empty = h("div", { class: "search-empty", hidden: true },
-    icon("search"), h("p", { text: "没有找到匹配的艺人" }),
-    h("button", { class: "text-button", type: "button", onclick: clearQuery, text: "查看全部艺人" }));
+    h("div", { class: "empty-art", "aria-hidden": "true" }, icon("star"), icon("heart"), icon("search"), icon("star")),
+    emptyTitle, emptyHint, reset);
   const el = h("section", { class: "view" }, banner, tools, notices, grid, empty);
-  switchLayout(false);
 
-  function switchLayout(list) {
-    setChecked(gridButton, !list);
-    setChecked(listButton, list);
-    grid.classList.toggle("compact", list);
+  function filter(favorites) {
+    favoritesOnly = favorites;
+    update();
+  }
+
+  function changeLayout(layout) {
+    preferenceChanged(preferences.setLayout(layout));
   }
 
   function clearQuery() {
@@ -62,25 +78,63 @@ export function artistsView({ open }) {
   window.addEventListener("keydown", shortcutKey);
 
   function tile(artist) {
-    return h("button", { class: "artist-tile", type: "button", onclick: () => open(artist) },
-      artwork("avatar", "artists"), h("span", { class: "artist-name" }), icon("right"));
+    return h("article", { class: "artist-tile" },
+      h("button", { class: "artist-link", type: "button", onclick: () => open(artist) },
+        artwork("avatar", "artists"), h("span", { class: "artist-name" })),
+      favoriteButton(() => toggleFavorite(artist.key)));
   }
 
   function updateTile(element, artist) {
     setArtwork(element, artist.avatarUri);
     element.querySelector(".artist-name").textContent = artist.name;
-    element.title = artist.name;
+    element.querySelector(".artist-link").title = artist.name;
+    updateFavorite(element.querySelector(".favorite"), artist.name, preferences.isFavorite(artist.key));
+  }
+
+  function updateEmpty(hasSearch, matchesElsewhere) {
+    const firstFavorite = favoritesOnly && !hasSearch;
+    empty.classList.toggle("first-favorite", firstFavorite);
+    if (firstFavorite && preferences.favoriteCount) {
+      emptyTitle.textContent = "收藏的艺人暂时未显示";
+      emptyHint.textContent = "本机收藏已保留，可以刷新艺人列表再试。";
+      reset.textContent = "刷新列表";
+      reset.onclick = refreshCatalog;
+      return;
+    }
+    emptyTitle.textContent = firstFavorite ? "还没有收藏的艺人" : "没有找到匹配的艺人";
+    emptyHint.textContent = firstFavorite ? "点击艺人的爱心，就能在这里找到他们。"
+      : matchesElsewhere ? "全部艺人里有匹配的结果。" : "换个名字试试，或清空搜索。";
+    if (firstFavorite || matchesElsewhere) {
+      reset.textContent = firstFavorite ? "浏览全部艺人" : "在全部艺人中查找";
+      reset.onclick = () => {
+        filter(false);
+        allButton.focus();
+      };
+    } else {
+      reset.textContent = "清空搜索";
+      reset.onclick = clearQuery;
+    }
   }
 
   function update() {
     const { artists, catalogLoading, catalogErrors } = state;
-    const filtered = filterArtists(artists, search.value);
+    const { all, favorites } = artistResults(artists, search.value, preferences);
+    const filtered = favoritesOnly ? favorites : all;
+    const list = preferences.layout === "list";
+    setChecked(gridButton, !list);
+    setChecked(listButton, list);
+    grid.classList.toggle("compact", list);
+    setChecked(allButton, !favoritesOnly);
+    setChecked(favoritesButton, favoritesOnly);
+    allCount.textContent = all.length;
+    favoriteCount.textContent = favorites.length;
     count.textContent = !artists.length && catalogLoading ? "正在读取艺人…" : `共 ${artists.length} 位艺人`;
     clear.hidden = !search.value;
     shortcut.hidden = !!search.value;
-    const result = filtered === artists ? "" : `${filtered.length} 位`;
+    const result = all === artists ? "" : `${filtered.length} 位`;
     if (matches.textContent !== result) matches.textContent = result;
     empty.hidden = !!filtered.length || !artists.length || catalogLoading;
+    if (!empty.hidden) updateEmpty(all !== artists, all.length > 0 && favoritesOnly);
     fill(notices,
       catalogErrors.size
         ? notice(`部分来源暂时无法读取：${[...catalogErrors].map(([name, error]) => `${name}（${error}）`).join("；")}`,
@@ -91,12 +145,19 @@ export function artistsView({ open }) {
     if (!artists.length && catalogLoading) {
       if (!grid.querySelector(".skeleton")) {
         fill(grid, Array.from({ length: 14 }, () => h("div", { class: "artist-tile skeleton", "aria-hidden": "true" },
-          h("span", { class: "avatar" }), h("span", { class: "bar" }))));
+          h("div", { class: "artist-link" }, h("span", { class: "avatar" }), h("span", { class: "bar" })))));
       }
       return;
     }
     grid.querySelectorAll(".skeleton").forEach((element) => element.remove());
+    const active = document.activeElement;
+    const focusedIndex = grid.contains(active) ? [...grid.children].indexOf(active.closest(".artist-tile")) : -1;
     syncList(grid, filtered, (artist) => artist.key, tile, updateTile);
+    if (focusedIndex >= 0 && !active.isConnected) {
+      // Removing a favorite from the filtered view should not strand keyboard focus on the body.
+      const next = grid.children[Math.min(focusedIndex, grid.children.length - 1)];
+      (next?.querySelector(".favorite") ?? favoritesButton).focus();
+    }
   }
 
   return { el, update, title: () => null, destroy: () => window.removeEventListener("keydown", shortcutKey) };

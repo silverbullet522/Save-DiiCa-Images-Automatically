@@ -2,6 +2,9 @@ package io.github.silverbullet522.diica.ui
 
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,13 +31,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,9 +54,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -66,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.silverbullet522.diica.R
+import io.github.silverbullet522.diica.data.ArtistRecord
 import io.github.silverbullet522.diica.download.DownloadStatus
 import io.github.silverbullet522.diica.download.ROOT_FOLDER
 
@@ -107,10 +123,33 @@ fun TypeChip(text: String) {
     }
 }
 
+/** Independent from the surrounding card. The touch target stays 48dp, including on the grid. */
+@Composable
+fun ArtistFavorite(artist: ArtistRecord, modifier: Modifier = Modifier, corner: Boolean = false) {
+    val settings = LocalGalleryPreferences.current
+    val favorite = artist.key in settings.favoriteKeys
+    val colors = MaterialTheme.colorScheme
+    val scale by animateFloatAsState(if (favorite) 1.12f else 1f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "Favorite heart")
+    Box(modifier.size(48.dp).clip(CircleShape)
+        .semantics { contentDescription = if (favorite) "取消收藏 ${artist.name}" else "收藏 ${artist.name}" }
+        .toggleable(favorite, role = Role.Checkbox) { settings.toggleFavorite(artist.key) },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.offset(x = if (corner) 5.dp else 0.dp, y = if (corner) (-5).dp else 0.dp)
+            .size(if (corner) 28.dp else 38.dp).shadow(2.dp, CircleShape)
+            .background(if (favorite) colors.tertiaryContainer else colors.surface, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
+                Modifier.size(if (corner) 17.dp else 22.dp).scale(scale),
+                tint = if (favorite) colors.tertiary else colors.onSurfaceVariant)
+        }
+    }
+}
+
 /** A circular avatar with the first letter showing until (or unless) the image loads. */
 @Composable
 fun ArtistAvatar(name: String, uri: String?, modifier: Modifier = Modifier) {
-    val ring = Brush.linearGradient(listOf(Palette.Lavender, Palette.Pink, Palette.Mint))
+    val ring = Brush.sweepGradient(listOf(Palette.Pink, Palette.Lavender, Palette.Mint, Palette.Lavender, Palette.Pink))
     Box(modifier.border(2.dp, ring, CircleShape).padding(5.dp)
         .clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
@@ -170,6 +209,7 @@ fun AppTopBar(
             }
         },
         actions = {
+            ThemeMenu()
             if (onRefresh != null) IconButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新列表")
             }
@@ -179,6 +219,37 @@ fun AppTopBar(
             }
         },
     )
+}
+
+@Composable
+private fun ThemeMenu() {
+    val settings = LocalGalleryPreferences.current
+    var expanded by remember { mutableStateOf(false) }
+    val dark = LocalGalleryDark.current
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(painterResource(if (dark) R.drawable.ic_theme_night else R.drawable.ic_theme_day),
+                contentDescription = "切换主题，当前${settings.theme.label}",
+                tint = if (dark) Color(0xFFFFDA91) else MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
+            GalleryTheme.entries.forEach { theme ->
+                val icon = when (theme) {
+                    GalleryTheme.SYSTEM -> R.drawable.ic_theme_system
+                    GalleryTheme.DAY -> R.drawable.ic_theme_day
+                    GalleryTheme.NIGHT -> R.drawable.ic_theme_night
+                }
+                val selected = settings.theme == theme
+                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                DropdownMenuItem(
+                    text = { Text(theme.label, color = tint) },
+                    leadingIcon = { Icon(painterResource(icon), null, tint = tint) },
+                    trailingIcon = { if (selected) Icon(Icons.Default.Check, "已选中", tint = tint) },
+                    onClick = { settings.chooseTheme(theme); expanded = false })
+            }
+        }
+    }
 }
 
 /** Download progress (with cancel) while running, then the result until dismissed. */
@@ -289,17 +360,6 @@ fun SaveLocationDialog(tree: Uri?, onChange: () -> Unit, onDismiss: () -> Unit) 
         title = { Text("保存位置") },
         text = { Text(treeLabel(tree) ?: "尚未选择。第一次下载时会请你选择一个文件夹。") },
     )
-}
-
-/** A small headline with a muted line under it. */
-@Composable
-fun SectionTitle(title: String, subtitle: String?, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        if (!subtitle.isNullOrEmpty()) {
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 /** A grey rounded block standing in for content while it loads. */

@@ -31,6 +31,11 @@ export function filterArtists(artists, query) {
   return term ? artists.filter(({ name }) => searchText(name).includes(term)) : artists;
 }
 
+export function artistResults(artists, query, preferences) {
+  const all = filterArtists(artists, query);
+  return { all, favorites: all.filter(({ key }) => preferences.isFavorite(key)) };
+}
+
 /** Newest public date first; undated packs last. */
 export function sortPacks(packs) {
   return [...packs].sort((a, b) =>
@@ -49,6 +54,17 @@ export const KIND_LABELS = { video: "视频", audio: "音频" };
 
 const RARITY_ORDER = ["リミテッド", "Limited", "ウルトラレア", "Ultra Rare", "スーパーレア",
   "Super Rare", "レア", "Rare", "ノーマル", "Normal"];
+
+const TIERS = new Map([
+  ["リミテッド", "limited"], ["limited", "limited"], ["lr", "limited"],
+  ["ウルトラレア", "ultra"], ["ultra rare", "ultra"], ["ur", "ultra"],
+  ["スーパーレア", "super"], ["super rare", "super"], ["sr", "super"], ["ssr", "super"],
+  ["レア", "rare"], ["rare", "rare"], ["r", "rare"],
+]);
+
+export function rarityTier(name) {
+  return TIERS.get(name?.normalize("NFKC").trim().toLowerCase()) ?? "normal";
+}
 
 /** Distinct rarity names, rarest first; unknown names keep their first-seen order. */
 export function orderRarities(names) {

@@ -1,21 +1,31 @@
 // 卡包: one artist's packs, read on first open, newest first; "N 个卡包" once loaded.
 import { formatPublicDate } from "../catalog.js";
 import {
-  artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
+  artwork, checkCircle, favoriteButton, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
+  updateFavorite,
 } from "../dom.js";
 import { startDownload, status } from "../download.js";
-import { artist as findArtist, clearSelectedPacks, packList, requestPacks, selectedPacks, state, togglePack } from "../state.js";
+import {
+  artist as findArtist, clearSelectedPacks, packList, requestPacks, selectedPacks, state, toggleFavorite, togglePack,
+} from "../state.js";
 
 export function packsView({ artistKey, openPack }) {
   const avatar = artwork("avatar large", "artists", false);
+  const backdrop = h("div", { class: "artist-backdrop", "aria-hidden": "true" }, h("img", { alt: "", decoding: "async" }));
+  const sleeve = h("div", { class: "sleeve", "aria-hidden": "true", hidden: true },
+    h("span", { class: "record" }), h("img", { alt: "", decoding: "async" }), icon("star"), icon("star"));
+  const front = sleeve.querySelector("img");
+  front.addEventListener("load", () => { sleeve.hidden = false; });
+  front.addEventListener("error", () => { sleeve.hidden = true; });
+  const favorite = favoriteButton(() => toggleFavorite(artistKey), true);
   const name = h("h1", { class: "section-title" });
   const subtitle = h("p", { class: "section-subtitle" });
+  const header = h("header", { class: "artist-head" }, backdrop, avatar,
+    h("div", { class: "artist-bio" }, name, subtitle), favorite, sleeve);
   const notices = h("div", { class: "notices" });
   const grid = h("div", { class: "pack-grid" });
   const loading = h("div", { class: "center-row" }, spinner());
-  const el = h("section", { class: "view" },
-    h("div", { class: "artist-head" }, avatar, h("div", {}, name, subtitle)),
-    notices, grid, loading);
+  const el = h("section", { class: "view" }, header, notices, grid, loading);
 
   const bar = selectionBar({
     clear: () => clearSelectedPacks(artistKey),
@@ -61,9 +71,16 @@ export function packsView({ artistKey, openPack }) {
       list = packList(artistKey);
     }
     const packs = list.packs ?? [];
+    header.hidden = !artist;
+    if (artist) updateFavorite(favorite, artist.name, state.preferences.isFavorite(artistKey));
+    const cover = packs.find((pack) => pack.previewUri)?.previewUri;
+    setArtwork(backdrop, cover ?? artist?.avatarUri);
+    if (cover !== front.getAttribute("src")) sleeve.hidden = true;
+    setArtwork(sleeve, cover);
     setArtwork(avatar, artist?.avatarUri);
     name.textContent = artist?.name ?? "";
-    subtitle.textContent = list.packs ? `${packs.length} 个卡包` : list.loading ? "正在读取卡包…" : "";
+    const cards = packs.reduce((total, pack) => total + pack.itemCount, 0);
+    subtitle.textContent = list.packs ? `${packs.length} 个卡包 · ${cards} 张卡片` : list.loading ? "正在读取卡包…" : "";
     fill(notices,
       !artist && !state.catalogLoading ? notice("找不到这位艺人。", null, false) : null,
       list.error ? notice(`卡包列表读取失败：${list.error}`, () => requestPacks(artistKey)) : null,

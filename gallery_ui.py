@@ -18,7 +18,8 @@ from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk, UnidentifiedImageError
-from gallery_art import avatar_ring, stage_background, symbol
+from gallery_art import avatar_ring, preview_glow, stage_background, symbol
+from gallery_preferences import Preferences, THEMES, preferences_path
 
 from downloader import (
     SOURCES,
@@ -37,34 +38,70 @@ from downloader import (
     list_collections,
 )
 
-# Shared with the web and Android galleries. Pink marks selected cards only.
-BG = "#f8f7fc"
+class Day:
+    dark = False
+    bg = "#f8f7fc"
+    card = "#ffffff"
+    tint = "#fcfbff"
+    ink = "#29213f"
+    muted = "#6c6681"
+    accent = "#6842d9"
+    accent_dark = "#4e28b6"
+    accent_tint = "#eee9ff"
+    soft_hover = "#e4dcff"
+    heart = "#ce3466"
+    blush = "#ffebf2"
+    border = "#e8e4f3"
+    outline = "#d6cfea"
+    outline_hover = "#ab95ef"
+    hover = "#f4f0ff"
+    shadow_rgb = (57, 33, 105)
+    track = "#e9e3f6"
+    image_bg = "#eeeaf8"
+    disabled_bg = "#f0edf7"
+    disabled_fg = "#918ba5"
+    alert_bg = "#fff4f6"
+    alert_border = "#fbd4db"
+    alert_dot = "#f83d53"
+    scroll_thumb = "#d4cde9"
+    scroll_thumb_active = "#ac97e9"
+
+
+class Night:
+    dark = True
+    bg = "#111120"
+    card = "#1e1e35"
+    tint = "#19192e"
+    ink = "#f8f5ff"
+    muted = "#bcbad7"
+    accent = "#c2afff"
+    accent_dark = "#dfd5ff"
+    accent_tint = "#373256"
+    soft_hover = "#4a3f72"
+    heart = "#ff91b5"
+    blush = "#4e2945"
+    border = "#333350"
+    outline = "#504d72"
+    outline_hover = "#a38ee4"
+    hover = "#2c2c4a"
+    shadow_rgb = (0, 0, 14)
+    track = "#423d60"
+    image_bg = "#2c2b49"
+    disabled_bg = "#2b2b42"
+    disabled_fg = "#908eaf"
+    alert_bg = "#402139"
+    alert_border = "#7e4254"
+    alert_dot = "#ffa9bc"
+    scroll_thumb = "#434263"
+    scroll_thumb_active = "#9383cd"
+
+
+colors = Day
 WHITE = "#ffffff"
-CARD = WHITE
-TINT = "#fcfbff"
-INK = "#29213f"
-MUTED = "#6c6681"
-ACCENT = "#6842d9"
-ACCENT_DARK = "#4e28b6"
-ACCENT_TINT = "#eee9ff"
+PRIMARY = "#6842d9"
 PINK = "#ff92bd"
-PINK_HOVER = "#ff7eb3"
 PINK_LINE = "#f370aa"
 PROGRESS = "#9262f3"
-BORDER = "#e8e4f3"
-OUTLINE = "#d6cfea"
-OUTLINE_HOVER = "#ab95ef"
-HOVER = "#f4f0ff"
-SHADOW_RGB = (57, 33, 105)
-TRACK = "#e9e3f6"
-IMAGE_BG = "#eeeaf8"
-DISABLED_BG = "#f0edf7"
-DISABLED_FG = "#918ba5"
-ALERT_BG = "#fff4f6"
-ALERT_BORDER = "#fbd4db"
-ALERT_DOT = "#f83d53"
-SCROLL_THUMB = "#d4cde9"
-SCROLL_THUMB_ACTIVE = "#ac97e9"
 NIGHT = "#171326"
 NIGHT_TEXT = "#d8d1ef"
 NIGHT_BUTTON = "#312a48"
@@ -125,9 +162,9 @@ def linespace(size: int, bold: bool = False) -> int:
 
 
 def label(parent: tk.Widget, text: str = "", size: int = 10, bold: bool = False,
-          fg: str = INK, bg: str | None = None, **options) -> tk.Label:
+          fg: str | None = None, bg: str | None = None, **options) -> tk.Label:
     """A padding-free label so text aligns exactly with cards and images."""
-    return tk.Label(parent, text=text, font=ui_font(size, bold), fg=fg,
+    return tk.Label(parent, text=text, font=ui_font(size, bold), fg=fg or colors.ink,
                     bg=bg or parent.cget("bg"), bd=0, padx=0, pady=0,
                     highlightthickness=0, **options)
 
@@ -587,17 +624,18 @@ class ImageSlot:
 class RoundedButton(tk.Canvas):
     """A DPI-sharp rounded control with the small Button API used by the gallery."""
 
-    VARIANTS = {
-        # fill, text, hover fill, hover text, outline, hover outline.
-        # A None fill leaves the parent colour showing.
-        "primary": (ACCENT, WHITE, ACCENT_DARK, WHITE, None, None),
-        "soft": (ACCENT_TINT, ACCENT_DARK, "#e4dcff", ACCENT_DARK, None, None),
-        "secondary": (WHITE, INK, HOVER, INK, OUTLINE, OUTLINE_HOVER),
-        "selected": (PINK, INK, PINK_HOVER, INK, None, None),
-        "ghost": (None, INK, HOVER, INK, None, None),
-        "link": (None, ACCENT, ACCENT_TINT, ACCENT_DARK, None, None),
-        "night": (NIGHT_BUTTON, WHITE, NIGHT_BUTTON_HOVER, WHITE, None, None),
-    }
+    @staticmethod
+    def variants():
+        # Fill, text, hovered fill and text, outline and hovered outline.
+        return {
+            "primary": (PRIMARY, WHITE, "#502ab7", WHITE, None, None),
+            "soft": (colors.accent_tint, colors.accent_dark, colors.soft_hover, colors.accent_dark, None, None),
+            "secondary": (colors.card, colors.ink, colors.hover, colors.ink, colors.outline, colors.outline_hover),
+            "favorite": (colors.blush, colors.heart, colors.blush, colors.heart, None, colors.heart),
+            "ghost": (None, colors.ink, colors.hover, colors.ink, None, None),
+            "link": (None, colors.accent, colors.accent_tint, colors.accent_dark, None, None),
+            "night": (NIGHT_BUTTON, WHITE, NIGHT_BUTTON_HOVER, WHITE, None, None),
+        }
 
     def __init__(self, parent: tk.Widget, text: str, command,
                  primary: bool = False, variant: str | None = None,
@@ -633,7 +671,7 @@ class RoundedButton(tk.Canvas):
     def _set_variant(self, variant: str) -> None:
         self._variant = variant
         (self._fill, self._foreground, self._hover_fill, self._hover_foreground,
-         self._outline, self._hover_outline) = self.VARIANTS[variant]
+         self._outline, self._hover_outline) = self.variants()[variant]
 
     def _render(self) -> None:
         lead = self._icon_size + px(7) if self._icon else 0
@@ -646,11 +684,11 @@ class RoundedButton(tk.Canvas):
             if self._variant == "night":
                 fill, foreground, outline = NIGHT_DISABLED, NIGHT_DISABLED_FG, None
             elif self._outline:
-                fill, foreground, outline = WHITE, DISABLED_FG, BORDER
+                fill, foreground, outline = colors.card, colors.disabled_fg, colors.border
             elif self._fill is None:
-                fill, foreground, outline = None, DISABLED_FG, None
+                fill, foreground, outline = None, colors.disabled_fg, None
             else:
-                fill, foreground, outline = DISABLED_BG, DISABLED_FG, None
+                fill, foreground, outline = colors.disabled_bg, colors.disabled_fg, None
         elif self._hovered:
             fill, foreground, outline = (self._hover_fill, self._hover_foreground,
                                          self._hover_outline)
@@ -658,8 +696,8 @@ class RoundedButton(tk.Canvas):
             fill, foreground, outline = self._fill, self._foreground, self._outline
         self.delete("all")
         if self.focus_get() is self and self._state == "normal":
-            outline = PINK if self._variant in ("primary", "night") else ACCENT
-            fill = fill or HOVER
+            outline = PINK if self._variant in ("primary", "night") else colors.accent
+            fill = fill or colors.hover
         if fill:
             self._photo = shape_photo(width, height, px(11), fill, outline=outline)
             self.create_image(0, 0, image=self._photo, anchor="nw")
@@ -733,7 +771,7 @@ class ProgressBar(tk.Canvas):
 
     def _render(self) -> None:
         width, height = self._size
-        trough = shape_photo(width, height, height // 2, TRACK)
+        trough = shape_photo(width, height, height // 2, colors.track)
         photos = [trough]
         self.delete("all")
         self.create_image(0, 0, image=trough, anchor="nw")
@@ -796,7 +834,7 @@ class ThinScrollbar(tk.Canvas):
         active = self._hovered or self._grip is not None
         width = px(8) if active else px(6)
         self._photo = shape_photo(width, span[1] - span[0], width // 2,
-                                  SCROLL_THUMB_ACTIVE if active else SCROLL_THUMB)
+                                  colors.scroll_thumb_active if active else colors.scroll_thumb)
         self.create_image((int(self.cget("width")) - width) // 2, pad + span[0],
                           image=self._photo, anchor="nw")
 
@@ -859,13 +897,13 @@ class CheckToggle(tk.Canvas):
         """Match the image behind this round control on an opaque Tk canvas."""
         picture._check = self
         self._inset = inset
-        self.configure(bg=IMAGE_BG)
+        self.configure(bg=colors.image_bg)
         self.place(relx=1, x=-inset, y=inset, anchor="ne")
 
     def show_background(self, image: Image.Image, size: tuple[int, int]) -> None:
         x = size[0] - self._inset - self._size - (size[0] - image.width) // 2
         y = self._inset - (size[1] - image.height) // 2
-        patch = Image.new("RGB", (self._size, self._size), CARD)
+        patch = Image.new("RGB", (self._size, self._size), colors.card)
         patch.paste(image, (-x, -y))
         self._patch = ImageTk.PhotoImage(patch)
         self.itemconfigure(self._underlay, image=self._patch)
@@ -899,10 +937,10 @@ class CheckToggle(tk.Canvas):
             draw.line([(center - radius * 0.42, center + radius * 0.02),
                        (center - radius * 0.1, center + radius * 0.34),
                        (center + radius * 0.45, center - radius * 0.3)],
-                      fill=INK, width=round(line * 1.25), joint="curve")
+                      fill="#29213f", width=round(line * 1.25), joint="curve")
         else:
             draw.ellipse(box, fill=WHITE, width=line,
-                         outline=ACCENT if state == "hover" else OUTLINE_HOVER)
+                         outline=PRIMARY if state == "hover" else "#ab95ef")
         return ImageTk.PhotoImage(image.resize((self._size, self._size),
                                                Image.Resampling.LANCZOS))
 
@@ -1097,19 +1135,28 @@ class PreviewSurface:
 
 class ScrollableArea(tk.Frame):
     def __init__(self, parent: tk.Widget, on_scroll) -> None:
-        super().__init__(parent, bg=BG)
+        super().__init__(parent, bg=colors.bg)
         self.on_scroll = on_scroll
-        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(self, bg=colors.bg, highlightthickness=0, bd=0)
         self.bar = ThinScrollbar(self, self._scroll)
         self.canvas.configure(yscrollcommand=self.bar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.bar.pack(side="right", fill="y")
-        self.inner = tk.Frame(self.canvas, bg=BG)
+        self.inner = tk.Frame(self.canvas, bg=colors.bg)
         self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", self._update_region)
         self.canvas.bind("<Configure>", self._resize)
-        self.canvas.bind_all("<MouseWheel>", self._wheel)
-        self.restore_serial = 0
+        self.restore_task: str | None = None
+        self.pending_pixels = 0.0
+
+    def _cancel_restore(self) -> None:
+        if self.restore_task is not None:
+            self.after_cancel(self.restore_task)
+            self.restore_task = None
+
+    def destroy(self) -> None:
+        self._cancel_restore()
+        super().destroy()
 
     def _update_region(self, _event=None) -> None:
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
@@ -1120,11 +1167,12 @@ class ScrollableArea(tk.Frame):
         self.on_scroll()
 
     def _scroll(self, *args) -> None:
+        self._cancel_restore()
         self.canvas.yview(*args)
         self.on_scroll()
 
     def _wheel(self, event) -> None:
-        # bind_all also sees wheel events from the preview window; only scroll our own.
+        # Don't scroll the gallery behind a modal preview.
         try:
             if event.widget.winfo_toplevel() is not self.winfo_toplevel():
                 return
@@ -1133,30 +1181,39 @@ class ScrollableArea(tk.Frame):
                 return
         except (AttributeError, KeyError, tk.TclError):
             return
+        self._cancel_restore()
         self.canvas.yview_scroll(-max(-4, min(4, int(event.delta / 120))), "units")
         self.on_scroll()
 
     def pixels(self) -> float:
+        # Navigation or a theme change can happen before Tk lays out the new page.
+        if self.restore_task is not None:
+            return self.pending_pixels
         return self.canvas.canvasy(0)
 
     def restore_pixels(self, pixels: float) -> None:
-        self.restore_serial += 1
-        serial = self.restore_serial
+        self._cancel_restore()
+        self.pending_pixels = pixels
+
         def restore():
-            if serial != self.restore_serial:
-                return
+            self.restore_task = None
             self.inner.update_idletasks()
+            if self.restore_task is not None or not self.canvas.winfo_exists():
+                return
             region = self.canvas.bbox("all")
             if region:
                 self.canvas.configure(scrollregion=region)
                 self.canvas.yview_moveto(min(1, pixels / max(1, region[3] - region[1])))
                 self.on_scroll()
-        self.after(35, restore)
+        self.restore_task = self.after(35, restore)
 
 
 class DownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
-        global UI_SCALE
+        global UI_SCALE, colors
+        self.preferences = Preferences.load(preferences_path())
+        self.favorites_only = False
+        colors = Night if self.preferences.dark else Day
         UI_SCALE = max(1.0, round(root.winfo_fpixels("1i") / 96, 2))
         self.root = root
         configure_ui_font(root)
@@ -1168,8 +1225,8 @@ class DownloaderApp:
         y = max(0, (screen_height - height) // 2 - px(20))
         root.geometry(f"{width}x{height}+{x}+{y}")
         root.minsize(min(px(900), width), min(px(600), height))
-        root.configure(bg=BG)
-        root.bind("<Map>", lambda event: set_title_bar_colors(root, WHITE, INK)
+        root.configure(bg=colors.bg)
+        root.bind("<Map>", lambda event: set_title_bar_colors(root, colors.card, colors.ink)
                   if event.widget is root else None, add="+")
         self.output_dir = tk.StringVar(value=str(default_output_dir()))
         self.status = tk.StringVar(value="正在读取公开艺人…")
@@ -1183,7 +1240,6 @@ class DownloaderApp:
         self.artists: list[ArtistRecord] = []
         self.artist_query = tk.StringVar()
         self.search_job: str | None = None
-        self.compact_artists = False
         self.artist: ArtistRecord | None = None
         self.collection: Collection | None = None
         self.view = "artists"
@@ -1225,6 +1281,9 @@ class DownloaderApp:
         self.closed = False
         self.resize_job: str | None = None
         self._build_shell()
+        self.status.trace_add("write", lambda *_args: self._fit_status())
+        self.root.bind("<MouseWheel>", lambda event: self.scroll._wheel(event))
+        self.root.after(2500, self._follow_system)
         for _ in range(3):
             threading.Thread(target=self._image_worker, daemon=True).start()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
@@ -1236,65 +1295,126 @@ class DownloaderApp:
         self._render_artists()
         self.root.after(100, self._refresh_catalog)
 
+    def _save_preferences(self) -> None:
+        try:
+            self.preferences.save(preferences_path())
+        except OSError:
+            self.status.set("无法保存偏好设置，本次使用期间仍然有效。")
+
+    def _follow_system(self) -> None:
+        if self.preferences.theme == "system" and self.modal is None:
+            self._apply_theme()
+        self.root.after(2500, self._follow_system)
+
+    def _theme_menu(self) -> None:
+        button = self.theme_button
+        choice = tk.StringVar(value=self.preferences.theme)
+        menu = tk.Menu(self.root, tearoff=0, font=ui_font(10), bg=colors.card, fg=colors.ink,
+                       activebackground=colors.accent_tint, activeforeground=colors.accent_dark)
+        for key, title in THEMES.items():
+            menu.add_radiobutton(label=title, variable=choice, value=key,
+                                 command=lambda k=key: self.root.after_idle(self._choose_theme, k))
+        try:
+            menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        finally:
+            menu.destroy()
+
+    def _choose_theme(self, theme: str) -> None:
+        self.preferences.theme = theme
+        self._save_preferences()
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        """Rebuild themed widgets, keeping all catalog, download and navigation state."""
+        global colors
+        if self.preferences.dark == colors.dark:
+            return
+        self._remember_scroll()
+        progress = self.progress.cget("value")
+        search_focus = self.root.focus_get() is self.search
+        self.artist_query.trace_remove("write", self.search_trace)
+        for child in self.root.winfo_children():
+            if isinstance(child, tk.Frame):
+                child.destroy()
+        self.card_surfaces.clear()
+        colors = Night if self.preferences.dark else Day
+        self.root.configure(bg=colors.bg)
+        self._build_shell()
+        if self.download_thread is not None:
+            self._set_cancel_active(True)
+            self.progress.configure(value=progress)
+            if self.download_cancel.is_set():
+                self._set_cancel_active(False)
+        if self.view == "artists":
+            self._render_artists()
+            if search_focus:
+                self.search.focus_set()
+        elif self.view == "packs":
+            self._render_packs()
+        else:
+            self._render_detail()
+        # DWM setup flushes idle callbacks. Do it only after installing the new
+        # viewport and image slots so any pending thumbnail work has a live target.
+        set_title_bar_colors(self.root, colors.card, colors.ink)
+
     def _build_shell(self) -> None:
-        top = tk.Frame(self.root, bg=WHITE)
+        top = tk.Frame(self.root, bg=colors.card)
         top.pack(side="top", fill="x")
-        tk.Frame(self.root, bg=BORDER, height=hairline()).pack(side="top", fill="x")
-        bar = tk.Frame(top, bg=WHITE)
+        tk.Frame(self.root, bg=colors.border, height=hairline()).pack(side="top", fill="x")
+        bar = tk.Frame(top, bg=colors.card)
         bar.pack(fill="x", padx=px(GUTTER), pady=px(12))
         logo = load_logo(px(38))
         if logo is not None:
-            mark = tk.Label(bar, image=logo, bg=WHITE, bd=0, highlightthickness=0)
+            mark = tk.Label(bar, image=logo, bg=colors.card, bd=0, highlightthickness=0)
             mark._photo = logo
         else:
-            mark = tk.Canvas(bar, width=px(5), height=px(20), bg=WHITE, bd=0,
+            mark = tk.Canvas(bar, width=px(5), height=px(20), bg=colors.card, bd=0,
                              highlightthickness=0)
             mark._photo = shape_photo(px(5), px(20), px(2), PINK)
             mark.create_image(0, 0, image=mark._photo, anchor="nw")
         mark.pack(side="left")
-        label(bar, "DiiCa", 16, True, fg=ACCENT).pack(side="left", padx=(px(10), px(5)))
+        label(bar, "DiiCa", 16, True, fg=colors.accent).pack(side="left", padx=(px(10), px(5)))
         label(bar, "图鉴", 14, True).pack(side="left", padx=(0, px(16)))
+        self.theme_button = self._button(bar, "夜间" if colors.dark else "日间", self._theme_menu,
+                                         variant="ghost", icon="night" if colors.dark else "day")
+        self.theme_button.pack(side="right", padx=(px(8), 0))
         self.back_button = self._button(bar, "返回", self._back, variant="soft", icon="back")
-        self.home_tools = tk.Frame(bar, bg=WHITE)
+        self.home_tools = tk.Frame(bar, bg=colors.card)
         self._build_search(self.home_tools)
-        self.layout_button = self._button(self.home_tools, "列表", self._toggle_layout,
-                                          variant="ghost", icon="list")
-        self.layout_button.pack(side="left", padx=px(10))
         self.refresh_button = self._button(self.home_tools, "刷新列表", self._refresh_catalog,
                                            variant="soft", icon="refresh")
-        self.refresh_button.pack(side="left")
-        self.breadcrumb = tk.Frame(bar, bg=WHITE, height=linespace(10, True))
+        self.refresh_button.pack(side="left", padx=(px(15), 0))
+        self.breadcrumb = tk.Frame(bar, bg=colors.card, height=linespace(10, True))
         self.breadcrumb.pack_propagate(False)
         self.breadcrumb.pack(side="left", fill="x", expand=True, padx=(px(8), px(16)))
         self.breadcrumb.bind("<Configure>", self._fit_breadcrumb)
 
-        status_dock = tk.Frame(self.root, bg=TINT)
+        status_dock = tk.Frame(self.root, bg=colors.tint)
         status_dock.pack(side="bottom", fill="x")
-        tk.Frame(status_dock, bg=BORDER, height=hairline()).pack(fill="x")
-        self.status_row = row = tk.Frame(status_dock, bg=TINT)
+        tk.Frame(status_dock, bg=colors.border, height=hairline()).pack(fill="x")
+        self.status_row = row = tk.Frame(status_dock, bg=colors.tint)
         row.pack(fill="x", padx=px(GUTTER), pady=px(8))
-        folder = label(row, "保存到", 9, True, fg=MUTED)
-        folder._icon = ImageTk.PhotoImage(symbol("folder", px(18), ACCENT))
+        folder = label(row, "保存到", 9, True, fg=colors.muted)
+        folder._icon = ImageTk.PhotoImage(symbol("folder", px(18), colors.accent))
         folder.configure(image=folder._icon, compound="left", text="  保存到")
         folder.pack(side="left")
         self.folder_hint = label(row, "", 9)
         self.folder_hint.pack(side="left", padx=(px(8), px(4)))
         self.folder_button = self._button(row, "更改位置", self._browse, variant="link", small=True)
         self.folder_button.pack(side="left")
-        tk.Frame(row, bg=BORDER, width=hairline(), height=px(16)).pack(side="left", padx=px(16))
+        tk.Frame(row, bg=colors.border, width=hairline(), height=px(16)).pack(side="left", padx=px(16))
         self.cancel_button = self._button(row, "取消下载", self._cancel_download, small=True)
         self.progress = ProgressBar(row, px(144), px(7))
-        self.status_label = label(row, "", 9, fg=MUTED, anchor="e", width=1)
+        self.status_label = label(row, "", 9, fg=colors.muted, anchor="e", width=1)
         self.status_label.pack(side="left", fill="x", expand=True)
         self.status_label.bind("<Configure>", self._fit_status)
-        self.status.trace_add("write", lambda *_args: self._fit_status())
         row.bind("<Configure>", lambda _event: self._update_folder_hint())
         self._update_folder_hint()
 
-        self.action_dock = tk.Frame(self.root, bg=WHITE)
+        self.action_dock = tk.Frame(self.root, bg=colors.card)
         self.action_dock.pack(side="bottom", fill="x")
-        tk.Frame(self.action_dock, bg=BORDER, height=hairline()).pack(fill="x")
-        self.action_bar = tk.Frame(self.action_dock, bg=WHITE,
+        tk.Frame(self.action_dock, bg=colors.border, height=hairline()).pack(fill="x")
+        self.action_bar = tk.Frame(self.action_dock, bg=colors.card,
                                    height=RoundedButton.height_for() + 2 * px(12))
         self.action_bar.pack(fill="x", padx=px(GUTTER))
         self.action_bar.pack_propagate(False)
@@ -1310,23 +1430,23 @@ class DownloaderApp:
         # Keep the Entry outside the re-rendered grid so typing and IME selection
         # survive results arriving and the window being resized.
         width, height = px(280), max(px(38), linespace(10) + px(12))
-        box = tk.Canvas(parent, width=width, height=height, bg=WHITE, bd=0, highlightthickness=0)
+        box = tk.Canvas(parent, width=width, height=height, bg=colors.card, bd=0, highlightthickness=0)
         box.pack(side="left")
-        box._backgrounds = [shape_photo(width, height, height // 2, BG, outline=c)
-                            for c in (BORDER, ACCENT)]
+        box._backgrounds = [shape_photo(width, height, height // 2, colors.bg, outline=c)
+                            for c in (colors.border, colors.accent)]
         surface = box.create_image(0, 0, anchor="nw", image=box._backgrounds[0])
-        box._icon = ImageTk.PhotoImage(symbol("search", px(18), MUTED))
+        box._icon = ImageTk.PhotoImage(symbol("search", px(18), colors.muted))
         box.create_image(px(20), height // 2, image=box._icon)
-        self.search = tk.Entry(box, textvariable=self.artist_query, bg=BG, fg=INK,
+        self.search = tk.Entry(box, textvariable=self.artist_query, bg=colors.bg, fg=colors.ink,
                                font=ui_font(10), bd=0, highlightthickness=0,
-                               insertbackground=ACCENT, selectbackground=ACCENT, selectforeground=WHITE)
+                               insertbackground=colors.accent, selectbackground=PRIMARY, selectforeground=WHITE)
         self.search.place(x=px(36), rely=.5, anchor="w", width=width - px(76))
-        hint = label(box, "搜索艺人", 10, fg=MUTED, bg=BG, cursor="xterm")
+        hint = label(box, "搜索艺人", 10, fg=colors.muted, bg=colors.bg, cursor="xterm")
         hint.bind("<Button-1>", lambda _: self.search.focus_set())
         box.bind("<Button-1>", lambda _: self.search.focus_set())
-        clear = label(box, "×", 14, True, fg=ACCENT, bg=BG, cursor="hand2", width=2)
+        clear = label(box, "×", 14, True, fg=colors.accent, bg=colors.bg, cursor="hand2", width=2)
         clear.bind("<Button-1>", lambda _: self._clear_search())
-        shortcut = box.create_text(width - px(21), height // 2, text="/", font=ui_font(10), fill=MUTED)
+        shortcut = box.create_text(width - px(21), height // 2, text="/", font=ui_font(10), fill=colors.muted)
 
         def decorate(focused):
             empty = not self.artist_query.get()
@@ -1350,7 +1470,7 @@ class DownloaderApp:
         self.search.bind("<FocusIn>", lambda _: decorate(True))
         self.search.bind("<FocusOut>", lambda _: decorate(False))
         self.search.bind("<Return>", self._open_first_match)
-        self.artist_query.trace_add("write", changed)
+        self.search_trace = self.artist_query.trace_add("write", changed)
         decorate(False)
 
     def _focus_search(self, event):
@@ -1373,7 +1493,7 @@ class DownloaderApp:
             self._back()
 
     def _open_first_match(self, _event) -> None:
-        matches = search_artists(self.artists, self.artist_query.get())
+        matches = self._matching_artists()
         if matches and self.artist_query.get().strip():
             self._open_artist(matches[0])
 
@@ -1382,12 +1502,60 @@ class DownloaderApp:
         self.scroll_positions["artists"] = 0
         self._render_artists()
 
-    def _toggle_layout(self) -> None:
-        self.compact_artists = not self.compact_artists
-        self.layout_button.configure(text="网格" if self.compact_artists else "列表",
-                                     icon="grid" if self.compact_artists else "list")
+    def _set_layout(self, compact: bool) -> None:
+        if compact == self.preferences.compact:
+            return
+        self.preferences.compact = compact
+        self._save_preferences()
         self.scroll_positions["artists"] = 0
         self._render_artists()
+
+    def _matching_artists(self) -> list[ArtistRecord]:
+        candidates = self.artists
+        if self.favorites_only:
+            candidates = [a for a in candidates if a.key in self.preferences.favorites]
+        return search_artists(candidates, self.artist_query.get())
+
+    def _choose_tab(self, favorites_only: bool) -> None:
+        self.favorites_only = favorites_only
+        self.scroll_positions["artists"] = 0
+        self._render_artists()
+
+    def _toggle_favorite(self, artist: ArtistRecord) -> None:
+        self.preferences.favorites.symmetric_difference_update({artist.key})
+        self._save_preferences()
+        self.avatars[artist.key].itemconfigure("ring", image=self.rings[artist.key in self.preferences.favorites])
+        if self.view == "packs":
+            self._sync_favorite_button(artist)
+        elif self.favorites_only:
+            self._render_artists(keep_pixels=True)
+        else:
+            self._heart_state(self.hearts[artist.key], artist)
+            self.favorite_tab.configure(text=f"收藏  {self._favorite_count()}")
+
+    def _favorite_count(self) -> int:
+        return sum(a.key in self.preferences.favorites for a in self.artists)
+
+    def _heart_state(self, button: tk.Label, artist: ArtistRecord, hover=False) -> None:
+        saved = artist.key in self.preferences.favorites
+        color = colors.heart if saved or hover else colors.muted
+        button._photo = ImageTk.PhotoImage(symbol("loved" if saved else "heart", px(19), color))
+        button.configure(image=button._photo)
+
+    def _heart_button(self, cell: tk.Frame, artist: ArtistRecord) -> None:
+        button = label(cell, cursor="hand2", takefocus=1, width=px(28), height=px(28))
+        self.hearts[artist.key] = button
+        self._heart_state(button, artist)
+        if self.preferences.compact:
+            button.pack(side="right", padx=px(6))
+        else:
+            button.place(relx=1, x=px(3), y=-px(3), anchor="ne")
+        for event in ("<Enter>", "<FocusIn>"):
+            button.bind(event, lambda _: self._heart_state(button, artist, True))
+        for event in ("<Leave>", "<FocusOut>"):
+            button.bind(event, lambda _: self._heart_state(button, artist))
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            button.bind(event, lambda _: self._toggle_favorite(artist))
 
     def _update_folder_hint(self) -> None:
         value = self.output_dir.get()
@@ -1433,12 +1601,12 @@ class DownloaderApp:
         for child in self.breadcrumb.winfo_children():
             child.destroy()
         for index, text in enumerate(trail):
-            segment = label(self.breadcrumb, text, 10, fg=MUTED, cursor="hand2")
+            segment = label(self.breadcrumb, text, 10, fg=colors.muted, cursor="hand2")
             segment.pack(side="left")
-            segment.bind("<Enter>", lambda _event, w=segment: w.configure(fg=ACCENT))
-            segment.bind("<Leave>", lambda _event, w=segment: w.configure(fg=MUTED))
+            segment.bind("<Enter>", lambda _event, w=segment: w.configure(fg=colors.accent))
+            segment.bind("<Leave>", lambda _event, w=segment: w.configure(fg=colors.muted))
             segment.bind("<Button-1>", lambda _event, i=index: self._open_crumb(i))
-            label(self.breadcrumb, separator, 10, fg=MUTED).pack(side="left")
+            label(self.breadcrumb, separator, 10, fg=colors.muted).pack(side="left")
         label(self.breadcrumb, current, 10, True).pack(side="left")
 
     def _open_crumb(self, index: int) -> None:
@@ -1499,12 +1667,13 @@ class DownloaderApp:
         pixels = self.scroll.pixels() if keep_pixels else self.scroll_positions.get(self._scroll_key(), 0)
         self.view_generation += 1
         self.image_slots.clear()
+        self.avatars: dict[str, tk.Canvas] = {}
         with self.image_lock:
             self.image_visible.clear()
         self.image_failed: set[tuple[int, str]] = set()
         for child in self.scroll.inner.winfo_children():
             child.destroy()
-        content = tk.Frame(self.scroll.inner, bg=BG)
+        content = tk.Frame(self.scroll.inner, bg=colors.bg)
         # Grids bleed into the gutter by the shadow margin; other blocks use _edge().
         content.pack(fill="x", padx=self._side_padding() - px(SHADOW_X),
                      pady=(px(20), px(32)))
@@ -1512,25 +1681,53 @@ class DownloaderApp:
         self.last_render_width = self._width()
         return content, pixels
 
-    def _heading(self, parent: tk.Widget, title: str, subtitle: str = "",
-                 avatar: tuple[str, str] | None = None) -> None:
-        band = tk.Frame(parent, bg=BG)
-        band.pack(fill="x", padx=self._edge(), pady=(0, px(24)))
-        if avatar:
-            size = px(60)
-            portrait, image = self._image_frame(band, size, size, title[:1], BG,
-                                                circle=True, text_size=16)
-            portrait.pack(side="left", padx=(0, px(16)))
-            self._register_image(avatar[0], image, portrait, avatar[1], (size, size), True)
-        text = tk.Frame(band, bg=BG)
-        text.pack(side="left", fill="x", expand=True)
-        label(text, title, 20, True, anchor="w", justify="left",
-              wraplength=self._content_width() - px(100)).pack(anchor="w")
-        if subtitle:
-            label(text, subtitle, 10, fg=MUTED, anchor="w").pack(anchor="w", pady=(px(4), 0))
+    def _place_ring(self, canvas: tk.Canvas, artist: ArtistRecord, x: int, y: int, size: int) -> None:
+        # All portraits on a page have the same diameter. Share both ring images.
+        if not self.avatars:
+            self.rings = {saved: ImageTk.PhotoImage(avatar_ring(size, px(2), saved))
+                          for saved in (False, True)}
+        self.avatars[artist.key] = canvas
+        canvas.create_image(x, y, image=self.rings[artist.key in self.preferences.favorites], tags="ring")
+
+    def _sync_favorite_button(self, artist: ArtistRecord) -> None:
+        saved = artist.key in self.preferences.favorites
+        self.favorite_button.configure(text="已收藏" if saved else "收藏艺人",
+                                       icon="loved" if saved else "heart",
+                                       variant="favorite" if saved else "secondary")
+
+    def _artist_heading(self, parent: tk.Widget, artist: ArtistRecord, subtitle: str) -> None:
+        width, height = self._content_width(), px(118)
+        band = tk.Canvas(parent, bg=colors.bg, height=height, bd=0, highlightthickness=0)
+        band.pack(fill="x", padx=self._edge(), pady=(0, px(14)))
+        # The portrait loads through the existing lazy image pipeline.
+        band._background = shape_photo(width, height, px(20), colors.card, outline=colors.border)
+        band.create_image(0, 0, anchor="nw", image=band._background)
+        size, cx, cy = px(72), px(67), height // 2
+        self._place_ring(band, artist, cx, cy, size + px(10))
+        image = CanvasPicture(band, cx, cy, shape_photo(size, size, 0, colors.accent_tint, True),
+                              artist.name[:1], ui_font(20, True), colors.accent)
+        band._portrait = image
+        if artist.avatar_uri:
+            self._register_image("heading:" + artist.key, image, band, artist.avatar_uri,
+                                 (size, size), True)
+        left = px(128)
+        title = fit_text(artist.name, measure_font(19, True), width - left - px(215))
+        band.create_text(left, cy-px(15), text=title, font=ui_font(19, True), fill=colors.ink, anchor="w")
+        band.create_text(left, cy+px(20), text=f"{artist.source.name}   /   {subtitle}",
+                         font=ui_font(10), fill=colors.muted, anchor="w")
+        band._spark = ImageTk.PhotoImage(symbol("spark", px(18), colors.accent))
+        band.create_image(width-px(172), cy-px(14), image=band._spark)
+        band._mini = ImageTk.PhotoImage(symbol("spark", px(11), PINK))
+        band.create_image(width-px(187), cy+px(2), image=band._mini)
+        holder = tk.Frame(band, bg=colors.card)
+        holder.place(relx=1, x=-px(24), rely=.5, anchor="e")
+        self.favorite_button = self._button(holder, "", lambda: self._toggle_favorite(artist),
+                                            min_width=px(112))
+        self._sync_favorite_button(artist)
+        self.favorite_button.pack()
 
     def _grid(self, parent: tk.Widget, columns: int) -> tk.Frame:
-        grid = tk.Frame(parent, bg=BG)
+        grid = tk.Frame(parent, bg=colors.bg)
         grid.pack(fill="x")
         return grid
 
@@ -1556,13 +1753,13 @@ class DownloaderApp:
                 (left + spread, top + drop + spread,
                  left + width - 1 - spread, top + drop + height - 1 - spread),
                 radius=radius, fill=alpha)
-            image = Image.new("RGBA", full, SHADOW_RGB + (0,))
+            image = Image.new("RGBA", full, colors.shadow_rgb + (0,))
             image.putalpha(shade.filter(ImageFilter.GaussianBlur(blur)))
             scale = 3 if width * height < 160_000 else 2
             body = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
             ImageDraw.Draw(body).rounded_rectangle(
                 (0, 0, width * scale - 1, height * scale - 1), radius=radius * scale,
-                fill=CARD, outline=PINK_LINE if selected else OUTLINE_HOVER if hovered else BORDER,
+                fill=colors.card, outline=PINK_LINE if selected else colors.outline_hover if hovered else colors.border,
                 width=px(2) * scale if selected else hairline() * scale)
             image.alpha_composite(body.resize((width, height), Image.Resampling.LANCZOS),
                                   (left, top))
@@ -1582,7 +1779,7 @@ class DownloaderApp:
               selected: bool = False) -> tuple[tk.Canvas, tk.Frame]:
         """Place a card whose body is width x height; returns (canvas, content frame)."""
         left, top, bottom = px(SHADOW_X), px(SHADOW_TOP), px(SHADOW_BOTTOM)
-        outer = tk.Canvas(grid, bg=BG, width=width + 2 * left, height=height + top + bottom,
+        outer = tk.Canvas(grid, bg=colors.bg, width=width + 2 * left, height=height + top + bottom,
                           bd=0, highlightthickness=0)
         column = index % columns
         outer.grid(row=index // columns, column=column, sticky="nw",
@@ -1594,7 +1791,7 @@ class DownloaderApp:
         outer._selected = selected
         outer._surface = outer.create_image(0, 0, anchor="nw")
         self._paint_card(outer)
-        inner = tk.Frame(outer, bg=CARD, width=width - 2 * inset, height=height - 2 * inset)
+        inner = tk.Frame(outer, bg=colors.card, width=width - 2 * inset, height=height - 2 * inset)
         inner.place(x=left + inset, y=top + inset)
         inner.pack_propagate(False)
         def sync_hover():
@@ -1612,14 +1809,15 @@ class DownloaderApp:
         return outer, inner
 
     def _image_frame(self, parent: tk.Widget, width: int, height: int,
-                     text: str = "", background: str = CARD,
+                     text: str = "", background: str | None = None,
                      circle: bool = False, radius: int = 0,
                      text_size: int = 9) -> tuple[tk.Frame, tk.Label]:
+        background = background or colors.card
         frame = tk.Frame(parent, bg=background, width=width, height=height)
         frame.pack_propagate(False)
-        placeholder = shape_photo(width, height, radius, IMAGE_BG, circle)
+        placeholder = shape_photo(width, height, radius, colors.image_bg, circle)
         image = label(frame, text, text_size, bold=circle,
-                      fg=ACCENT if circle else MUTED, bg=background,
+                      fg=colors.accent if circle else colors.muted, bg=background,
                       image=placeholder, compound="center",
                       wraplength=max(px(80), width - px(24)))
         image._placeholder = placeholder
@@ -1635,7 +1833,7 @@ class DownloaderApp:
             label.configure(cursor="hand2")
             label.bind("<Button-1>", lambda _event: on_click())
         if not uri:
-            label.configure(text="暂无图片", font=ui_font(9), fg=MUTED)
+            label.configure(text="暂无图片", font=ui_font(9), fg=colors.muted)
         self.root.after_idle(self._load_visible_images)
 
     def _selection_button(self, parent: tk.Widget, selected: bool, command) -> CheckToggle:
@@ -1647,26 +1845,55 @@ class DownloaderApp:
     def _artist_banner(self, parent: tk.Frame, matches: int) -> None:
         width = self._content_width()
         height = max(px(144), min(px(192), round(width * .15)))
-        banner = tk.Canvas(parent, width=width, height=height, bd=0, bg=BG, highlightthickness=0)
+        banner = tk.Canvas(parent, width=width, height=height, bd=0, bg=colors.bg, highlightthickness=0)
         banner.pack(fill="x", padx=self._edge(), pady=(0, px(14)))
-        art = stage_background(width, height, asset_path("collection-stage.webp"))
+        artwork = "collection-night.webp" if colors.dark else "collection-stage.webp"
+        art = stage_background(width, height, asset_path(artwork), colors.dark)
         banner._photo = ImageTk.PhotoImage(round_corners(art, px(22)))
         banner.create_image(0, 0, image=banner._photo, anchor="nw")
-        left = px(34)
+        stub = px(68)
+        left = stub + px(30)
         center = height // 2
-        banner._spark = ImageTk.PhotoImage(symbol("spark", px(18), ACCENT))
+        # Perforation and a decorative barcode form the ticket stub.
+        banner.create_line(stub, 0, stub, height, fill=colors.outline_hover,
+                           dash=(px(4), px(4)), width=hairline())
+        notch = px(10)
+        for y in (0, height):
+            banner.create_oval(stub-notch, y-notch, stub+notch, y+notch, fill=colors.bg, outline="")
+        marks = (2, 1, 4, 1, 2, 3, 1, 1, 3, 1, 2, 4, 1, 2, 1, 1, 3, 2, 1, 4, 2)
+        pos = center - px(41)
+        for thickness in marks:
+            banner.create_rectangle(px(22), pos, px(46), pos + px(thickness),
+                                    fill=colors.accent, outline="")
+            pos += px(thickness + 2)
+        banner._spark = ImageTk.PhotoImage(symbol("spark", px(18), colors.accent))
         banner.create_image(left, center - px(42), image=banner._spark, anchor="w")
-        banner.create_text(left + px(25), center - px(42), text="DiiCa  COLLECTION",
-                           font=ui_font(10, True), fill=ACCENT_DARK, anchor="w")
+        banner.create_text(left + px(25), center - px(42), text="DiiCa  LIVE",
+                           font=ui_font(10, True), fill=colors.accent_dark, anchor="w")
         banner.create_text(left - px(2), center - px(2), text="艺人图鉴",
-                           font=ui_font(25, True), fill=INK, anchor="w")
+                           font=ui_font(25, True), fill=colors.ink, anchor="w")
         count = f"共 {len(self.artists)} 位艺人"
         if self.catalog_loading and not self.artists:
             count = "正在读取艺人…"
         elif self.artist_query.get().strip():
             count += f"    /    找到 {matches} 位"
         banner.create_text(left, center + px(42), text=count, font=ui_font(11),
-                           fill="#5f527f", anchor="w")
+                           fill="#d4ceff" if colors.dark else "#5f527f", anchor="w")
+
+    def _artist_tools(self, parent: tk.Frame) -> None:
+        bar = tk.Frame(parent, bg=colors.bg)
+        bar.pack(fill="x", padx=self._edge(), pady=(0, px(8)))
+        self._button(bar, f"全部  {len(self.artists)}", lambda: self._choose_tab(False),
+                     variant="ghost" if self.favorites_only else "primary", icon="artists").pack(side="left")
+        self.favorite_tab = self._button(bar, f"收藏  {self._favorite_count()}",
+                                         lambda: self._choose_tab(True), icon="loved" if self.favorites_only else "heart",
+                                         variant="favorite" if self.favorites_only else "ghost")
+        self.favorite_tab.pack(side="left", padx=px(6))
+        compact = self.preferences.compact
+        for is_list, title, icon in ((True, "列表", "list"), (False, "网格", "grid")):
+            self._button(bar, title, lambda mode=is_list: self._set_layout(mode),
+                         variant="soft" if compact == is_list else "ghost",
+                         icon=icon, small=True).pack(side="right", padx=(px(3), 0))
 
     def _render_artists(self, keep_pixels: bool = False) -> None:
         if self.view != "artists":
@@ -1678,8 +1905,10 @@ class DownloaderApp:
         if not self.home_tools.winfo_manager():
             self.home_tools.pack(side="right", before=self.breadcrumb)
         self.refresh_button.configure(state="disabled" if self.catalog_loading else "normal")
-        artists = search_artists(self.artists, self.artist_query.get())
+        artists = self._matching_artists()
         self._artist_banner(content, len(artists))
+        self._artist_tools(content)
+        self.hearts = {}
         if self.catalog_errors:
             message = "部分来源暂时无法读取：" + "；".join(
                 f"{name}：{error}" for name, error in self.catalog_errors.items())
@@ -1688,47 +1917,51 @@ class DownloaderApp:
             self._notice(content, "尚无可显示的公开艺人。", retry=self._refresh_catalog,
                          alert=False)
         if self.artists and not artists and not self.catalog_loading:
-            label(content, "没有找到匹配的艺人", 12, True, fg=MUTED).pack(pady=(px(40), px(12)))
-            self._button(content, "查看全部艺人", self._clear_search, variant="soft").pack()
-        compact = self.compact_artists
+            if self.favorites_only and not self._favorite_count():
+                heart = label(content)
+                heart._photo = ImageTk.PhotoImage(symbol("loved", px(40), PINK))
+                heart.configure(image=heart._photo)
+                heart.pack(pady=(px(30), px(6)))
+                label(content, "还没有收藏艺人", 13, True).pack()
+                label(content, "点亮艺人头像旁的爱心，就能在这里找到他们。", fg=colors.muted).pack(pady=px(10))
+                self._button(content, "浏览全部艺人", lambda: self._choose_tab(False), variant="soft").pack()
+            else:
+                label(content, "没有找到匹配的艺人", 12, True, fg=colors.muted).pack(pady=(px(40), px(12)))
+                self._button(content, "清空搜索", self._clear_search, variant="soft").pack()
+        compact = self.preferences.compact
         columns = self._columns("packs" if compact else "artists")
         width = self._tile_width(columns)
-        avatar = px(48) if compact else min(px(116), width - px(46))
+        avatar = px(48) if compact else min(px(110), width - px(54))
         side = avatar + px(10)
         size = 11
         name_font = measure_font(size, True)
         height = side + (px(20) if compact else px(42) + name_font.metrics("linespace"))
         grid = self._grid(content, columns)
-        ring = ImageTk.PhotoImage(avatar_ring(side, px(2)))
         rows = artists or ([None] * (2 * columns) if self.catalog_loading else [])
         for index, artist in enumerate(rows):
             outer, cell = self._card(grid, index, columns, width, height, px(10))
-            halo = tk.Canvas(cell, width=side, height=side, bg=CARD, bd=0, highlightthickness=0)
+            halo = tk.Canvas(cell, width=side, height=side, bg=colors.card, bd=0, highlightthickness=0)
             if compact:
                 halo.pack(side="left", padx=(px(4), px(14)))
             else:
-                halo.pack(pady=(px(5), px(8)))
+                halo.pack(pady=(px(9), px(8)))
             if artist is None:
-                halo._shape = shape_photo(avatar, avatar, 0, IMAGE_BG, circle=True)
+                halo._shape = shape_photo(avatar, avatar, 0, colors.image_bg, circle=True)
                 halo.create_image(side // 2, side // 2, image=halo._shape)
-                bar = tk.Canvas(cell, width=px(86), height=px(12), bd=0, bg=CARD, highlightthickness=0)
-                bar._shape = shape_photo(px(86), px(12), px(6), IMAGE_BG)
+                bar = tk.Canvas(cell, width=px(86), height=px(12), bd=0, bg=colors.card, highlightthickness=0)
+                bar._shape = shape_photo(px(86), px(12), px(6), colors.image_bg)
                 bar.create_image(0, 0, image=bar._shape, anchor="nw")
                 bar.pack(side="left" if compact else "top", pady=px(6))
                 continue
-            halo._ring = ring
-            halo.create_image(0, 0, image=ring, anchor="nw")
+            self._place_ring(halo, artist, side // 2, side // 2, side)
             image = CanvasPicture(halo, side // 2, side // 2,
-                                  shape_photo(avatar, avatar, 0, ACCENT_TINT, circle=True),
-                                  artist.name[:1], ui_font(14 if compact else 20, True), ACCENT)
-            room = width - px(24) - (side + px(50) if compact else 0)
+                                  shape_photo(avatar, avatar, 0, colors.accent_tint, circle=True),
+                                  artist.name[:1], ui_font(14 if compact else 20, True), colors.accent)
+            room = width - px(24) - (side + px(60) if compact else 0)
             name = label(cell, fit_text(artist.name, name_font, room), size, True)
             name.pack(side="left" if compact else "top")
             targets = [cell, halo, name, outer]
-            if compact:
-                arrow = label(cell, "›", 16, fg=MUTED)
-                arrow.pack(side="right", padx=px(8))
-                targets.append(arrow)
+            self._heart_button(cell, artist)
             go = lambda a=artist: self._open_artist(a)
             for target in targets:
                 target.configure(cursor="hand2")
@@ -1762,14 +1995,14 @@ class DownloaderApp:
 
     def _notice(self, parent: tk.Widget, message: str, retry=None,
                 alert: bool = True) -> None:
-        background, border = (ALERT_BG, ALERT_BORDER) if alert else (CARD, BORDER)
+        background, border = (colors.alert_bg, colors.alert_border) if alert else (colors.card, colors.border)
         row = tk.Frame(parent, bg=background, highlightbackground=border,
                        highlightcolor=border, highlightthickness=hairline())
         row.pack(fill="x", padx=self._edge(), pady=(0, px(20)))
         if alert:
             dot = tk.Canvas(row, width=px(8), height=px(8), bg=background,
                             bd=0, highlightthickness=0)
-            dot._photo = shape_photo(px(8), px(8), 0, ALERT_DOT, circle=True)
+            dot._photo = shape_photo(px(8), px(8), 0, colors.alert_dot, circle=True)
             dot.create_image(0, 0, image=dot._photo, anchor="nw")
             dot.pack(side="left", padx=(px(16), 0))
         if retry:
@@ -1790,8 +2023,7 @@ class DownloaderApp:
         self._set_breadcrumb(["艺人", artist.name])
         subtitle = (f"{len(packs)} 个卡包" if state.packs is not None else
                     "正在读取卡包…" if state.loading else "")
-        self._heading(content, artist.name, subtitle,
-                      ("heading:" + artist.key, artist.avatar_uri) if artist.avatar_uri else None)
+        self._artist_heading(content, artist, subtitle)
         if state.error:
             self._notice(content, "卡包列表读取失败：" + state.error,
                          retry=lambda a=artist: self._retry_packs(a))
@@ -1824,7 +2056,7 @@ class DownloaderApp:
                           wraplength=cover_width + px(8), cursor="hand2")
             title.pack(fill="x", pady=(px(12), 0))
             title.bind("<Button-1>", lambda _event, f=go: f())
-            info = tk.Frame(inner, bg=CARD, height=meta_height)
+            info = tk.Frame(inner, bg=colors.card, height=meta_height)
             info.pack(side="bottom", fill="x")
             info.pack_propagate(False)
             holder: dict[str, object] = {"card": outer}
@@ -1840,16 +2072,16 @@ class DownloaderApp:
             button = self._selection_button(inner, pack.id in selected, toggle)
             holder["button"] = button
             button.overlay(image, px(7))
-            label(info, format_public_date(pack.published_at_ms), 9, fg=MUTED).pack(side="left")
+            label(info, format_public_date(pack.published_at_ms), 9, fg=colors.muted).pack(side="left")
             self._chip(info, f"{pack.item_count} 张").pack(side="right")
         self._update_actions()
         self.scroll.restore_pixels(pixels)
 
     def _fact(self, parent: tk.Widget, name: str, value: str) -> None:
-        column = tk.Frame(parent, bg=BG)
+        column = tk.Frame(parent, bg=colors.bg)
         column.pack(side="left", padx=(0, px(36)))
-        label(column, name, 9, fg=MUTED).pack(anchor="w")
-        label(column, value, 11, True, fg=ACCENT).pack(anchor="w", pady=(px(3), 0))
+        label(column, name, 9, fg=colors.muted).pack(anchor="w")
+        label(column, value, 11, True, fg=colors.accent).pack(anchor="w", pady=(px(3), 0))
 
     def _render_detail(self, keep_pixels: bool = False) -> None:
         if self.view != "detail" or self.collection is None:
@@ -1862,50 +2094,50 @@ class DownloaderApp:
         self.back_button.configure(state="normal")
         self._set_breadcrumb(["艺人", self.artist.name if self.artist else "", pack.title])
         content_width = self._content_width()
-        hero = tk.Frame(content, bg=BG)
+        hero = tk.Frame(content, bg=colors.bg)
         hero.pack(fill="x", padx=self._edge())
         hero_width = max(px(300), min(px(520), round(content_width * 0.4)))
         hero_height = round(hero_width * COVER_RATIO)
-        cover, image = self._image_frame(hero, hero_width, hero_height, background=BG,
+        cover, image = self._image_frame(hero, hero_width, hero_height, background=colors.bg,
                                          radius=px(16))
         cover.pack(side="left", anchor="n")
         self._register_image("hero:" + pack.id, image, cover,
                              pack.preview_uri or (header.cover_uri if header else None),
                              (hero_width, hero_height), radius=px(16))
         gap = px(32)
-        info = tk.Frame(hero, bg=BG)
+        info = tk.Frame(hero, bg=colors.bg)
         info.pack(side="left", fill="both", expand=True, padx=(gap, 0))
         wrap = max(px(240), content_width - hero_width - gap)
-        label(info, shown.artist, 10, True, fg=ACCENT).pack(anchor="w", pady=(0, px(4)))
+        label(info, shown.artist, 10, True, fg=colors.accent).pack(anchor="w", pady=(0, px(4)))
         label(info, compact_title(shown.title, measure_font(18, True), wrap, max_lines=6),
               18, True, wraplength=wrap + px(8), justify="left",
               anchor="w").pack(anchor="w", fill="x")
-        facts = tk.Frame(info, bg=BG)
+        facts = tk.Frame(info, bg=colors.bg)
         facts.pack(anchor="w", pady=(px(16), 0))
         self._fact(facts, "公开日期", format_public_date(shown.published_at_ms))
         self._fact(facts, "卡片", f"{shown.item_count} 张")
-        tk.Frame(info, bg=BORDER, height=hairline()).pack(fill="x", pady=px(18))
+        tk.Frame(info, bg=colors.border, height=hairline()).pack(fill="x", pady=px(18))
         label(info, "介绍", 10, True).pack(anchor="w")
         if header is None:
-            description, color = "正在读取卡包…", MUTED
+            description, color = "正在读取卡包…", colors.muted
         else:
             description = "\n".join(
                 compact_title(line, measure_font(10), wrap, max_lines=10_000)
                 for line in header.description.splitlines()) or "暂无描述"
-            color = INK if header.description else MUTED
+            color = colors.ink if header.description else colors.muted
         label(info, description, 10, fg=color, wraplength=wrap + px(8), justify="left",
               anchor="nw").pack(anchor="w", fill="x", pady=(px(6), 0))
-        tk.Frame(content, bg=BORDER, height=hairline()).pack(
+        tk.Frame(content, bg=colors.border, height=hairline()).pack(
             fill="x", padx=self._edge(), pady=(px(32), px(24)))
-        section = tk.Frame(content, bg=BG)
+        section = tk.Frame(content, bg=colors.bg)
         section.pack(fill="x", padx=self._edge(), pady=(0, px(12)))
         label(section, "卡片", 14, True).pack(side="left")
         baseline = max(0, measure_font(14, True).metrics("descent")
                        - measure_font(9).metrics("descent"))
-        self.item_count_label = label(section, "", 9, fg=MUTED)
+        self.item_count_label = label(section, "", 9, fg=colors.muted)
         self.item_count_label.pack(side="left", anchor="s", padx=(px(12), 0),
                                    pady=(0, baseline))
-        self.filter_bar = tk.Frame(content, bg=BG)
+        self.filter_bar = tk.Frame(content, bg=colors.bg)
         self.filter_bar.pack(fill="x", padx=self._edge())
         self.filter_values = None
         self.empty_label = None
@@ -1919,7 +2151,7 @@ class DownloaderApp:
         self.rendered_items = 0
         self.shown_items = 0
         self._append_items()
-        self.detail_tail = tk.Frame(content, bg=BG)
+        self.detail_tail = tk.Frame(content, bg=colors.bg)
         self.detail_tail.pack(fill="x", pady=(px(8), 0))
         self._update_detail_tail()
         self._update_actions()
@@ -1959,17 +2191,17 @@ class DownloaderApp:
             ("类型", "kind", values[0], kind), ("稀有度", "rarity", values[1], rarity)) if options]
         if not groups:
             return
-        rows = tk.Frame(self.filter_bar, bg=BG)
+        rows = tk.Frame(self.filter_bar, bg=colors.bg)
         rows.pack(fill="x", pady=(0, px(16)))
         row = None
         needed = 0
         for index, (name, field, options, current) in enumerate(groups):
             if row is None or stacked:
-                row = tk.Frame(rows, bg=BG)
+                row = tk.Frame(rows, bg=colors.bg)
                 row.pack(anchor="w", pady=(px(8) if index and stacked else 0, 0))
-            group = tk.Frame(row, bg=BG)
+            group = tk.Frame(row, bg=colors.bg)
             group.pack(side="left", padx=(px(28) if index and not stacked else 0, 0))
-            caption = label(group, name, 9, fg=MUTED)
+            caption = label(group, name, 9, fg=colors.muted)
             caption.pack(side="left", padx=(0, px(10)))
             needed += (px(28) if index else 0) + caption.winfo_reqwidth() + px(10)
             for value in options:
@@ -1989,14 +2221,25 @@ class DownloaderApp:
         loaded = f"已加载 {len(state.items)} / {total} 张"
         return f"显示 {self.shown_items} 张 · {loaded}" if any(self._current_filter()) else loaded
 
-    def _chip(self, parent: tk.Widget, text: str) -> tk.Canvas:
+    def _chip(self, parent: tk.Widget, text: str, *, rarity: bool = False) -> tk.Canvas:
         font = measure_font(8, True)
         width, height = font.measure(text) + 2 * px(7), self._chip_height()
         chip = tk.Canvas(parent, width=width, height=height, bg=parent.cget("bg"),
                          bd=0, highlightthickness=0)
-        chip._photo = shape_photo(width, height, height // 2, ACCENT_TINT)
+        bg, fg = colors.accent_tint, colors.accent
+        if rarity:
+            rank = RARITY_ORDER.index(text) // 2 if text in RARITY_ORDER else 4
+            if rank < 2:
+                bg, fg = ("#513a20", "#ffdf96") if colors.dark else ("#fff0cb", "#895100")
+            elif rank == 2:
+                bg, fg = colors.blush, colors.heart
+            elif rank == 3:
+                bg, fg = ("#153e48", "#8de9e0") if colors.dark else ("#daf7f3", "#12665f")
+            else:
+                bg, fg = colors.image_bg, colors.muted
+        chip._photo = shape_photo(width, height, height // 2, bg)
         chip.create_image(0, 0, image=chip._photo, anchor="nw")
-        chip.create_text(width // 2, height // 2, text=text, font=font, fill=ACCENT)
+        chip.create_text(width // 2, height // 2, text=text, font=font, fill=fg)
         return chip
 
     @staticmethod
@@ -2046,7 +2289,7 @@ class DownloaderApp:
                           cursor="hand2")
             title.pack(fill="x", pady=(px(10), 0))
             title.bind("<Button-1>", lambda _event, f=open_image: f())
-            meta = tk.Frame(inner, bg=CARD, height=meta_height)
+            meta = tk.Frame(inner, bg=colors.card, height=meta_height)
             meta.pack(fill="x", pady=(px(6), 0))
             meta.pack_propagate(False)
             holder: dict[str, object] = {"card": outer}
@@ -2068,11 +2311,11 @@ class DownloaderApp:
                 chip.pack(side="right", padx=(0, px(4)))
                 room -= int(chip.cget("width")) + px(8)
             if item.rarity:
-                label(meta, fit_text(item.rarity, title_font, room), 9,
-                      fg=MUTED).pack(side="left")
+                self._chip(meta, fit_text(item.rarity, measure_font(8, True), room - px(14)),
+                           rarity=True).pack(side="left")
         self.rendered_items = len(items)
         if (kind or rarity) and not self.shown_items and state.complete and self.empty_label is None:
-            self.empty_label = label(self.card_grid, "没有符合条件的卡片", 10, fg=MUTED)
+            self.empty_label = label(self.card_grid, "没有符合条件的卡片", 10, fg=colors.muted)
             self.empty_label.grid(row=0, column=0, sticky="w", padx=self._edge(), pady=px(8))
         if hasattr(self, "item_count_label"):
             self.item_count_label.configure(text=self._item_count_text(state))
@@ -2092,9 +2335,9 @@ class DownloaderApp:
             self._notice(self.detail_tail, "卡片列表加载失败：" + state.error,
                          retry=self._request_next_page)
         elif state.loading:
-            label(self.detail_tail, "继续读取卡片…", 9, fg=MUTED).pack(pady=px(12))
+            label(self.detail_tail, "继续读取卡片…", 9, fg=colors.muted).pack(pady=px(12))
         elif state.complete:
-            label(self.detail_tail, "已显示全部公开卡片", 9, fg=MUTED).pack(pady=px(12))
+            label(self.detail_tail, "已显示全部公开卡片", 9, fg=colors.muted).pack(pady=px(12))
 
     def _clear_selection(self) -> None:
         if self.view == "packs" and self.artist:
@@ -2119,7 +2362,7 @@ class DownloaderApp:
             loaded = self.pack_lists.get(self.artist.key, PackList()).packs is not None
             label(self.action_bar, f"已选 {len(selected)} / {len(packs)} 个卡包" if loaded
                   else f"已选 {len(selected)} 个卡包",
-                  10, bool(selected), fg=INK if selected else MUTED).pack(side="left")
+                  10, bool(selected), fg=colors.ink if selected else colors.muted).pack(side="left")
             all_button = self._button(self.action_bar, "下载全部卡包",
                                       lambda rows=packs: self._start_pack_download(list(rows)),
                                       primary=not selected, icon="download")
@@ -2135,7 +2378,7 @@ class DownloaderApp:
             state = self.detail_states[self.collection.id]
             selected = self.selected_items.setdefault(self.collection.id, set())
             label(self.action_bar, f"已选 {len(selected)} 张卡片",
-                  10, bool(selected), fg=INK if selected else MUTED).pack(side="left")
+                  10, bool(selected), fg=colors.ink if selected else colors.muted).pack(side="left")
             all_button = self._button(self.action_bar, "下载整个卡包",
                                       lambda: self._start_pack_download([self.collection]),
                                       primary=not selected, icon="download")
@@ -2288,7 +2531,7 @@ class DownloaderApp:
             self._request_next_page()
 
     def _load_visible_images(self) -> None:
-        if self.closed:
+        if self.closed or not self.scroll.canvas.winfo_exists():
             return
         canvas = self.scroll.canvas
         top = canvas.winfo_rooty() - 330
@@ -2391,7 +2634,7 @@ class DownloaderApp:
             return
         slot.label.configure(image=getattr(slot.label, "_placeholder", ""),
                              text="图片加载失败\n点击重试", font=ui_font(9),
-                             fg=MUTED if key != "modal:" + str(self.preview_item_id) else NIGHT_TEXT,
+                             fg=colors.muted if key != "modal:" + str(self.preview_item_id) else NIGHT_TEXT,
                              cursor="hand2")
         slot.label.bind("<Button-1>", lambda _event, k=key: self._retry_image(k))
 
@@ -2492,6 +2735,7 @@ class DownloaderApp:
         self.preview_stage.pack(side="top", fill="both", expand=True, padx=px(8))
         self.preview_canvas = tk.Canvas(self.preview_stage, bg=NIGHT, bd=0, highlightthickness=0)
         self.preview_canvas.pack(fill="both", expand=True)
+        self.preview_halo = self.preview_canvas.create_image(0, 0, anchor="nw")
         self.preview_image_item = self.preview_canvas.create_image(0, 0, anchor="nw")
         self.preview_surface = PreviewSurface(self.preview_canvas)
         self.preview_canvas.bind("<ButtonPress-1>", self._preview_press)
@@ -2645,6 +2889,7 @@ class DownloaderApp:
     def _preview_show(self, image: Image.Image | None, final: bool) -> None:
         """Show image fitted to the window; zooming is enabled once the full size is in."""
         self.preview_source, self.preview_final = image, final and image is not None
+        self.glow_size = None
         self.preview_fit_mode = True
         self.preview_drag = None
         if image is not None:
@@ -2658,11 +2903,16 @@ class DownloaderApp:
         canvas.coords(self.preview_surface.text, width / 2, height / 2)
         source = self.preview_source
         if source is None or width <= 2 or height <= 2:
+            canvas.itemconfigure(self.preview_halo, image="")
             canvas.itemconfigure(self.preview_image_item, image="")
             self.preview_photo = None
             canvas.configure(cursor="")
             self._update_zoom_controls()
             return
+        if self.glow_size != (width, height):
+            self.glow_size = (width, height)
+            self.glow_photo = ImageTk.PhotoImage(preview_glow(source, self.glow_size, NIGHT))
+            canvas.itemconfigure(self.preview_halo, image=self.glow_photo)
         if self.preview_fit_mode:
             self.preview_zoom = self._preview_fit_zoom()
         zoom = self.preview_zoom
@@ -2812,6 +3062,7 @@ class DownloaderApp:
         self.preview_pending_next = False
         self.preview_image_data = None
         self.preview_source = None
+        self.glow_photo = None
         self.preview_final = False
         self.preview_photo = None
 

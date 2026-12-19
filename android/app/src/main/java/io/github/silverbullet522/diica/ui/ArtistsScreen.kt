@@ -1,23 +1,19 @@
 package io.github.silverbullet522.diica.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,12 +25,17 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -57,22 +58,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.silverbullet522.diica.R
 import io.github.silverbullet522.diica.data.ArtistRecord
-import io.github.silverbullet522.diica.data.filterArtists
+import io.github.silverbullet522.diica.data.artistResults
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,9 +76,12 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
     val status by viewModel.download.collectAsState()
     val gridState = rememberLazyGridState()
     var query by rememberSaveable { mutableStateOf("") }
-    var compact by rememberSaveable { mutableStateOf(false) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    val settings = LocalGalleryPreferences.current
+    val compact = settings.compact
     val artists = viewModel.artists
-    val visible = remember(artists, query) { filterArtists(artists, query) }
+    val results = remember(artists, query, settings.favoriteKeys) { artistResults(artists, query, settings.favoriteKeys) }
+    val visible = if (favoritesOnly) results.favorites else results.all
     val focus = LocalFocusManager.current
     Scaffold(
         topBar = {
@@ -109,7 +108,7 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    CollectionBanner(when {
+                    CollectionTicket(when {
                         artists.isNotEmpty() && query.isNotBlank() -> "找到 ${visible.size} 位艺人"
                         artists.isNotEmpty() -> "共 ${artists.size} 位艺人"
                         viewModel.catalogLoading -> "正在读取艺人…"
@@ -117,10 +116,16 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                     })
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    SearchArtists(query, onChange = { query = it }, compact, onToggle = {
-                        focus.clearFocus()
-                        compact = !compact
-                    })
+                    Column {
+                        SearchArtists(query, onChange = { query = it }, compact, onToggle = {
+                            focus.clearFocus()
+                            settings.toggleLayout()
+                        })
+                        ArtistTabs(favoritesOnly, results.all.size, results.favorites.size) {
+                            focus.clearFocus()
+                            favoritesOnly = it
+                        }
+                    }
                 }
                 if (viewModel.catalogErrors.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -137,10 +142,22 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                     items(if (compact) 6 else 12) { ArtistSkeleton(compact) }
                 } else if (visible.isEmpty() && artists.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        Column(Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("没有匹配的艺人", style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { query = ""; focus.clearFocus() }) { Text("查看全部艺人") }
+                            val emptyFavorites = favoritesOnly && query.isBlank()
+                            Icon(if (favoritesOnly) Icons.Default.FavoriteBorder else Icons.Default.Search, null,
+                                Modifier.size(36.dp), tint = MaterialTheme.colorScheme.tertiary)
+                            Spacer(Modifier.height(10.dp))
+                            Text(when {
+                                emptyFavorites -> "还没有收藏艺人"
+                                favoritesOnly -> "收藏中没有匹配的艺人"
+                                else -> "没有匹配的艺人"
+                            }, style = MaterialTheme.typography.titleMedium)
+                            if (emptyFavorites) Text("轻点艺人头像旁的爱心，即可在这里找到他们",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { query = ""; favoritesOnly = false; focus.clearFocus() }) {
+                                Text("查看全部艺人")
+                            }
                         }
                     }
                 }
@@ -155,35 +172,31 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
     }
 }
 
-/** Keep the artwork on the right and let larger accessibility text grow the banner vertically. */
 @Composable
-private fun CollectionBanner(count: String) {
-    val dark = isSystemInDarkTheme()
-    val base = if (dark) Color(0xFF352854) else Color(0xFFECE6FF)
-    val accent = if (dark) Palette.Lavender else Color(0xFF5C36BF)
-    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(base)) {
-        val bannerHeight = (maxWidth * 0.36f).coerceIn(112.dp, 170.dp)
-        val artWidth = minOf(bannerHeight * 1.5f, maxWidth * 0.56f)
-        Box(Modifier.matchParentSize()) {
-            Box(Modifier.align(Alignment.CenterEnd).width(artWidth).fillMaxHeight()) {
-                Image(painterResource(R.drawable.collection_stage), contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                    0f to base, 0.25f to base.copy(alpha = 0f), 1f to base.copy(alpha = 0f))))
+private fun ArtistTabs(favoritesOnly: Boolean, all: Int, favorites: Int, onSelect: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        for (favorite in listOf(false, true)) {
+            val selected = favoritesOnly == favorite
+            val accent = if (favorite) colors.tertiary else colors.primary
+            val tint = if (selected) accent else colors.onSurfaceVariant
+            Box(Modifier.clip(RoundedCornerShape(8.dp)).selectable(selected, role = Role.Tab) { onSelect(favorite) },
+                contentAlignment = Alignment.BottomCenter) {
+                Row(Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (favorite) Icon(if (selected) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        null, Modifier.size(17.dp), tint = tint)
+                    Text(if (favorite) "收藏" else "全部", color = tint, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                    val chip = if (favorite) colors.tertiaryContainer else colors.primaryContainer
+                    Text((if (favorite) favorites else all).toString(), color = tint,
+                        modifier = Modifier.background(if (selected) chip else colors.surfaceContainerHighest, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (selected) Box(Modifier.width(26.dp).height(3.dp).background(accent, CircleShape))
             }
-        }
-        Column(Modifier.widthIn(max = maxWidth - artWidth * 0.72f).heightIn(min = bannerHeight)
-            .padding(start = 18.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(14.dp), tint = accent)
-                Spacer(Modifier.width(5.dp))
-                Text("DiiCa COLLECTION", color = accent, style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp, letterSpacing = 0.8.sp, fontWeight = FontWeight.Bold)
-            }
-            Text("艺人图鉴", Modifier.padding(vertical = 4.dp).semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
-                color = if (dark) Color.White else Palette.Ink)
-            Text(count, color = accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -222,7 +235,9 @@ private fun SearchArtists(query: String, onChange: (String) -> Unit, compact: Bo
 @Composable
 private fun ArtistTile(artist: ArtistRecord, compact: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, colors.outlineVariant),
+    val favorite = artist.key in LocalGalleryPreferences.current.favoriteKeys
+    val outline = if (favorite) colors.tertiary.copy(alpha = 0.48f) else colors.outlineVariant
+    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, outline),
         color = colors.surface) {
         if (compact) {
             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -230,15 +245,18 @@ private fun ArtistTile(artist: ArtistRecord, compact: Boolean, onClick: () -> Un
                 ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(54.dp))
                 Text(artist.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.primary)
+                ArtistFavorite(artist)
             }
         } else {
-            Column(Modifier.padding(horizontal = 6.dp, vertical = 13.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                ArtistAvatar(artist.name, artist.avatarUri, Modifier.widthIn(max = 102.dp).fillMaxWidth(0.94f).aspectRatio(1f))
-                Spacer(Modifier.height(8.dp))
-                Text(artist.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Box {
+                Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 19.dp, bottom = 13.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    ArtistAvatar(artist.name, artist.avatarUri, Modifier.widthIn(max = 102.dp).fillMaxWidth(0.92f).aspectRatio(1f))
+                    Spacer(Modifier.height(8.dp))
+                    Text(artist.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+                ArtistFavorite(artist, Modifier.align(Alignment.TopEnd), corner = true)
             }
         }
     }

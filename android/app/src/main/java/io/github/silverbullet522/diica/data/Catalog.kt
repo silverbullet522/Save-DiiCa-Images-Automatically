@@ -45,6 +45,14 @@ fun filterArtists(artists: List<ArtistRecord>, query: String): List<ArtistRecord
     return if (term.isEmpty()) artists else artists.filter { term in normalized(it.name) }
 }
 
+/** Counts and results come from the same search, even while sources are still loading. */
+data class ArtistResults(val all: List<ArtistRecord>, val favorites: List<ArtistRecord>)
+
+fun artistResults(artists: List<ArtistRecord>, query: String, favoriteKeys: Set<String>): ArtistResults {
+    val matches = filterArtists(artists, query)
+    return ArtistResults(matches, matches.filter { it.key in favoriteKeys })
+}
+
 /** Newest public date first; undated packs last. */
 fun sortPacks(packs: List<Collection>): List<Collection> =
     packs.sortedWith(compareBy<Collection>({ it.publishedAtMs == null }, { -(it.publishedAtMs ?: 0L) },

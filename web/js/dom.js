@@ -49,6 +49,12 @@ const PATHS = {
   grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   list: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
   artists: "M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20v-1a5 5 0 0 1 5-4h4a5 5 0 0 1 5 4v1m1-15a3.7 3.7 0 0 1 0 7m1 3a5 5 0 0 1 4 5",
+  heart: "M12 21C9 18.7 2 14.3 2 8.6a5.4 5.4 0 0 1 10-2.7 5.4 5.4 0 0 1 10 2.7C22 14.3 15 18.7 12 21Z",
+  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1.5v2m0 17v2M1.5 12h2m17 0h2M4.6 4.6 6 6m12 12 1.4 1.4m0-14.8L18 6M6 18l-1.4 1.4",
+  moon: "M21 14.2A9.2 9.2 0 1 1 9.8 3 8.2 8.2 0 0 0 21 14.2ZM17.5 3v5M15 5.5h5",
+  system: "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm7 13v4m-4 0h8",
+  audio: "M10 17V5l10-2v12M10 17a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0Zm10-2a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0Z",
+  video: "M4 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm12 5 6-4v12l-6-4",
   calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2-2v4m10-4v4m-14 3h18",
   cards: "M8 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2zM4 17 2.5 6a2 2 0 0 1 1.8-2.4L14 2",
   flip: "M4 9a8.5 8.5 0 0 1 16 0m0-5v5h-5M20 15a8.5 8.5 0 0 1-16 0m0 5v-5h5M12 9v6",
@@ -110,6 +116,21 @@ export function checkCircle(onToggle, label) {
 
 export function setChecked(button, checked) {
   button.setAttribute("aria-pressed", String(checked));
+}
+
+/** Separate from the navigation button so keyboard and touch targets don't overlap. */
+export function favoriteButton(toggle, showText = false) {
+  const button = iconButton("heart", "收藏艺人", toggle, { class: "favorite", "aria-pressed": "false" });
+  if (showText) button.append(h("span"));
+  return button;
+}
+
+export function updateFavorite(button, name, favorite) {
+  setChecked(button, favorite);
+  button.setAttribute("aria-label", `收藏艺人 ${name}`);
+  button.title = `${favorite ? "取消收藏" : "收藏"} ${name}`;
+  const label = button.querySelector("span");
+  if (label) label.textContent = favorite ? "已收藏" : "收藏";
 }
 
 /** An alert or plain notice with an optional retry button. */

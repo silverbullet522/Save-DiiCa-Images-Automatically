@@ -2,8 +2,8 @@ package io.github.silverbullet522.diica.ui
 
 import android.app.Activity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -54,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -61,6 +64,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -152,15 +157,16 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
     val total = if (viewModel.filters[packId]?.active == true || state.complete) items.size
         else maxOf(state.header?.collection?.itemCount ?: 0, items.size)
     val canNext = pager.currentPage + 1 < items.size
-    val stage = remember { Brush.radialGradient(listOf(Palette.NightButton, Palette.Night)) }
+    val tier = rarityStyle(current?.rarity)
+    val accent = if (back) Palette.Pink else tier?.light ?: Palette.Lavender
 
     // Allocate space for both toolbars, including cutouts, so even a fitted card
     // in landscape is fully visible. Zoom and pan are confined to the stage.
-    BoxWithConstraints(Modifier.fillMaxSize().background(stage).safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().nightStage(accent).safeDrawingPadding()) {
         val compact = maxHeight < 480.dp
-        val wide = maxWidth > 400.dp && LocalDensity.current.fontScale < 1.3f
+        val labelFits = maxWidth >= 352.dp && LocalDensity.current.fontScale <= 1.2f
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            PreviewHeader(current, back, pager.currentPage, total, compact, wide, onBack,
+            PreviewHeader(current, back, pager.currentPage, total, compact, labelFits, onBack,
                 onFlip = { showBack = !showBack },
                 onRotate = { quarterTurns = (quarterTurns + 1) % 4 })
 
@@ -204,7 +210,7 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
                     enabled = current != null && pager.currentPage > 0, filled = true) {
                     scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
                 }
-                ZoomBar(zoomStates[pager.currentPage], Modifier.weight(1f, fill = false))
+                ZoomBar(zoomStates[pager.currentPage], accent, Modifier.weight(1f, fill = false))
                 NightIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一张",
                     enabled = canNext || (pack != null && !state.complete && !state.loading && state.error == null),
                     filled = true) {
@@ -216,41 +222,62 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
     }
 }
 
+/** Paint both spotlights behind the pager. The picture and gesture surface stay unmodified. */
+private fun Modifier.nightStage(accent: Color) = drawWithCache {
+    fun light(color: Color, origin: Offset, alpha: Float) = Brush.radialGradient(
+        colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
+        center = origin, radius = size.maxDimension.coerceAtLeast(1f) * 0.62f)
+    val overhead = light(Color(0xFF936AFF), Offset(size.width * 0.1f, size.height * 0.16f), 0.32f)
+    val reflected = light(accent, Offset(size.width * 0.9f, size.height * 0.84f), 0.18f)
+    onDrawBehind {
+        drawRect(Palette.Night)
+        drawRect(overhead)
+        drawRect(reflected)
+    }
+}
+
 @Composable
 private fun PreviewHeader(
-    item: Item?, back: Boolean, page: Int, total: Int, compact: Boolean, wide: Boolean,
+    item: Item?, back: Boolean, page: Int, total: Int, compact: Boolean, labelFits: Boolean,
     onBack: () -> Unit, onFlip: () -> Unit, onRotate: () -> Unit,
 ) {
     Row(Modifier.widthIn(max = 900.dp).fillMaxWidth()
         .padding(start = 4.dp, end = 4.dp, top = if (compact) 0.dp else 6.dp, bottom = if (compact) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        NightIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", enabled = true, onClick = onBack)
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+        NightIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", enabled = true, filled = true, onClick = onBack)
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             Text(item?.title ?: "卡片预览", color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             if (item != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${page + 1} / $total", color = Palette.Lavender, fontWeight = FontWeight.Bold,
+                    Text("${page + 1} / $total", color = Color.White, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    val meta = listOfNotNull(if (back) "背面" else null, item.rarity, KIND_LABELS[item.kind])
-                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), Modifier.padding(start = 8.dp),
-                        color = Palette.NightText, style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val tier = rarityStyle(item.rarity)
+                    val side = if (back) "背面" else null
+                    val kind = KIND_LABELS[item.kind]
+                    val meta = listOfNotNull(side, tier?.code ?: item.rarity, kind)
+                    if (meta.isNotEmpty()) {
+                        Text(meta.joinToString(" · "), Modifier.padding(start = 8.dp).clearAndSetSemantics {
+                            contentDescription = listOfNotNull(side, item.rarity, kind).joinToString("，")
+                        }, color = tier?.light ?: Palette.NightText, style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
         if (item?.backUri != null) {
-            FilledTonalButton(onClick = onFlip, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            val flipLabel = if (back) "查看正面" else "查看背面"
+            FilledTonalButton(onClick = onFlip, shape = RoundedCornerShape(15.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.widthIn(min = 48.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(contentColor = Palette.Ink,
                     containerColor = if (back) Palette.Pink else Palette.Lavender)) {
-                if (wide) {
-                    Icon(FlipIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(if (back) "查看正面" else "查看背面", fontWeight = FontWeight.SemiBold)
+                if (labelFits) Text(flipLabel, fontWeight = FontWeight.Bold)
+                else Icon(FlipIcon, flipLabel, Modifier.size(21.dp))
             }
+            Spacer(Modifier.width(5.dp))
         }
-        NightIconButton(RotateIcon, "顺时针旋转 90 度", enabled = item != null, onClick = onRotate)
+        NightIconButton(RotateIcon, "顺时针旋转 90 度", enabled = item != null, filled = true, onClick = onRotate)
     }
 }
 
@@ -309,11 +336,13 @@ private fun CardImage(item: Item, back: Boolean, turns: Int, onState: (ZoomableS
 /** Tap the percentage and fit icon to reset. Keeping this row compact leaves room for the image. */
 @OptIn(ExperimentalTelephotoApi::class)
 @Composable
-private fun ZoomBar(zoomable: ZoomableState?, modifier: Modifier) {
+private fun ZoomBar(zoomable: ZoomableState?, accent: Color, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val transformation = zoomable?.contentTransformation
     val percent = if (transformation?.isSpecified == true) (transformation.scale.scaleX * 100).roundToInt() else null
-    Row(modifier.widthIn(max = 208.dp).fillMaxWidth().clip(CircleShape).background(Palette.NightButton),
+    Row(modifier.widthIn(max = 208.dp).fillMaxWidth().clip(CircleShape)
+        .background(Palette.NightButton.copy(alpha = 0.74f))
+        .border(1.dp, accent.copy(alpha = 0.32f), CircleShape),
         verticalAlignment = Alignment.CenterVertically) {
         NightIconButton(MinusIcon, "缩小", enabled = percent != null) {
             scope.launch { zoomable?.zoomBy(1 / ZOOM_STEP, ZoomFocalPoint.viewportCenter()) }
@@ -325,7 +354,7 @@ private fun ZoomBar(zoomable: ZoomableState?, modifier: Modifier) {
             val showIcon = maxWidth >= 80.dp * LocalDensity.current.fontScale
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 if (showIcon) {
-                    Icon(FitIcon, contentDescription = null, tint = Palette.Lavender, modifier = Modifier.size(20.dp))
+                    Icon(FitIcon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(percent?.let { "$it%" } ?: "—", color = Color.White, style = MaterialTheme.typography.labelLarge,
@@ -346,9 +375,11 @@ private fun NightIconButton(
     filled: Boolean = false,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(
-        containerColor = if (filled) Palette.NightButton else Color.Transparent,
-        contentColor = Color.White, disabledContentColor = Palette.NightText.copy(alpha = 0.35f))) {
+    val outline = if (filled) Modifier.size(48.dp).clip(CircleShape)
+        .background(Color.White.copy(alpha = if (enabled) 0.12f else 0.04f))
+        .border(1.dp, Color.White.copy(alpha = if (enabled) 0.18f else 0.08f), CircleShape) else Modifier
+    IconButton(onClick = onClick, enabled = enabled, modifier = outline, colors = IconButtonDefaults.iconButtonColors(
+        contentColor = Color.White, disabledContentColor = Palette.NightText.copy(alpha = 0.38f))) {
         Icon(icon, contentDescription = label)
     }
 }
@@ -357,8 +388,8 @@ private fun NightIconButton(
 @Composable
 private fun LightSystemBars() {
     val view = LocalView.current
-    val dark = isSystemInDarkTheme()
-    DisposableEffect(view) {
+    val dark = LocalGalleryDark.current
+    DisposableEffect(view, dark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.isAppearanceLightStatusBars = false

@@ -1,5 +1,5 @@
 // 卡包详情: cover, facts, description, filters and the card grid, read 24 cards at a time.
-import { KIND_LABELS, formatPublicDate, orderRarities } from "../catalog.js";
+import { KIND_LABELS, formatPublicDate, orderRarities, rarityTier } from "../catalog.js";
 import {
   artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
 } from "../dom.js";
@@ -22,10 +22,11 @@ export function detailView({ artistKey, packId, openCard }) {
   const date = h("span", { class: "fact-value" });
   const count = h("span", { class: "fact-value" });
   const description = h("p", { class: "description" });
-  const more = h("button", { class: "text-button", type: "button", hidden: true });
+  const more = h("button", { class: "text-button", type: "button", "aria-expanded": "false", hidden: true });
   let expanded = false;
   more.onclick = () => {
     expanded = !expanded;
+    more.setAttribute("aria-expanded", String(expanded));
     description.classList.toggle("expanded", expanded);
     more.textContent = expanded ? "收起" : "展开";
   };
@@ -89,7 +90,8 @@ export function detailView({ artistKey, packId, openCard }) {
       h("button", { type: "button", class: "tile-content", onclick: () => openCard(items.get(String(item.id))) },
         artwork("card-image"),
         h("span", { class: "card-title" }),
-        h("span", { class: "card-meta" }, h("span", { class: "rarity" }), h("span", { class: "type-chip" }))),
+        h("span", { class: "card-meta" },
+          h("span", { class: "rarity" }, icon("star"), h("span")), h("span", { class: "type-chip" }))),
       check);
   }
 
@@ -98,10 +100,17 @@ export function detailView({ artistKey, packId, openCard }) {
     if (!tileWidth) measure();
     if (!element.querySelector("img").getAttribute("src")) setArtwork(element, gridImageUri(item, tileWidth || 300));
     element.querySelector(".card-title").textContent = item.title;
-    element.querySelector(".rarity").textContent = item.rarity ?? "";
+    const badge = element.querySelector(".rarity");
+    badge.hidden = !item.rarity;
+    badge.dataset.tier = rarityTier(item.rarity);
+    badge.title = item.rarity ?? "";
+    badge.querySelector("span").textContent = badge.title;
     const kind = element.querySelector(".type-chip");
-    kind.textContent = KIND_LABELS[item.kind] ?? "";
     kind.hidden = !KIND_LABELS[item.kind];
+    if (!kind.hidden && kind.title !== KIND_LABELS[item.kind]) {
+      kind.title = KIND_LABELS[item.kind];
+      fill(kind, icon(item.kind), h("span", { text: kind.title }));
+    }
     const selected = selectedItems(packId).has(item.id);
     element.classList.toggle("selected", selected);
     setChecked(element.querySelector(".check"), selected);
@@ -111,7 +120,9 @@ export function detailView({ artistKey, packId, openCard }) {
     return h("div", { class: "filter-row", role: "group", "aria-label": name },
       h("span", { class: "filter-name", text: name }),
       h("div", { class: "chips" }, [null, ...options].map((option) => h("button", {
-        class: "chip", type: "button", dataset: { field, value: option ?? "" },
+        class: "chip", type: "button", dataset: {
+          field, value: option ?? "", ...(field === "rarity" && option ? { tier: rarityTier(option) } : {}),
+        },
         text: option == null ? "全部" : label(option),
         onclick: () => setFilter(packId, { ...filterOf(packId), [field]: option }),
       }))));

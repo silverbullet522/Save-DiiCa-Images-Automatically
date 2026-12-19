@@ -1,6 +1,7 @@
 package io.github.silverbullet522.diica.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,13 +30,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -53,10 +55,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +89,24 @@ private val GRID_PADDING = 16.dp
 private val GRID_GAP = 10.dp
 private val TILE_MIN = 110.dp
 private val TILE_PADDING = 8.dp
+
+/** Exact labels only. Keep the server's name as the filter key and accessibility label. */
+internal enum class RarityStyle(val code: String, val ink: Color, val light: Color) {
+    Limited("Limited", Color(0xFFA12660), Color(0xFFFFA2CF)),
+    Ultra("UR", Color(0xFF855000), Color(0xFFFFD478)),
+    Super("SR", Color(0xFF6130B0), Color(0xFFCAB0FF)),
+    Rare("R", Color(0xFF11665C), Color(0xFF8DE7CD)),
+    Normal("N", Color(0xFF415975), Color(0xFFB1CBEA)),
+}
+
+internal fun rarityStyle(name: String?): RarityStyle? = when (name?.trim()?.lowercase()) {
+    "リミテッド", "limited" -> RarityStyle.Limited
+    "ウルトラレア", "ultra rare", "ur" -> RarityStyle.Ultra
+    "スーパーレア", "super rare", "sr" -> RarityStyle.Super
+    "レア", "rare", "r" -> RarityStyle.Rare
+    "ノーマル", "normal", "n" -> RarityStyle.Normal
+    else -> null
+}
 
 /** The image the grid shows for a card; the preview uses it as its instant placeholder. */
 fun gridImageUri(item: Item, tileWidthPx: Int): String? =
@@ -212,7 +238,7 @@ private fun rememberTitleLines(items: List<Item>, width: Dp): Int {
 
 @Composable
 private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) {
-    Surface(shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cover: @Composable (Modifier) -> Unit = { modifier ->
                 AsyncImage(
@@ -240,16 +266,34 @@ private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) 
 
 @Composable
 private fun PackDescription(shown: Collection, state: DetailState) {
-    Column(Modifier.padding(16.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+        listOf(colors.primaryContainer.copy(alpha = 0.44f), colors.surface))).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(14.dp), tint = colors.primary)
+            Text(shown.artist, color = colors.primary, style = MaterialTheme.typography.labelLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(6.dp))
         Text(shown.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Fact("公开日期", formatPublicDate(shown.publishedAtMs))
-            Fact("卡片", "${shown.itemCount} 张")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.DateRange, "公开日期", Modifier.size(16.dp), tint = colors.primary)
+                Text(formatPublicDate(shown.publishedAtMs), style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(painterResource(R.drawable.ic_gallery_grid), "卡片", Modifier.size(16.dp), tint = colors.primary)
+                Text("${shown.itemCount} 张", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            }
         }
-        HorizontalDivider(Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        Text("介绍", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
+            drawLine(colors.outline.copy(alpha = 0.42f), Offset(0f, center.y), Offset(size.width, center.y),
+                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+        }
+        Text("卡包介绍", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         val header = state.header
         when {
@@ -259,15 +303,6 @@ private fun PackDescription(shown: Collection, state: DetailState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> ExpandableText(header.description)
         }
-    }
-}
-
-@Composable
-private fun Fact(name: String, value: String) {
-    Column {
-        Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -286,27 +321,43 @@ private fun ExpandableText(text: String) {
 
 @Composable
 private fun CardsHeader(itemCount: Int, state: DetailState, visibleCount: Int, filter: Filter, onFilter: (Filter) -> Unit) {
-    Column(Modifier.padding(top = 4.dp, bottom = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(top = 4.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(18.dp), tint = colors.primary)
             Spacer(Modifier.width(6.dp))
-            Text("卡片", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+            Text("卡片", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(10.dp))
             val loaded = "已加载 ${state.items.size} / $itemCount 张"
             Text(if (filter.active) "显示 $visibleCount 张 · $loaded" else loaded,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (filter.active) {
+                TextButton(onClick = { onFilter(Filter()) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("重置")
+                }
+            }
         }
         val kinds = KIND_LABELS.keys.filter { kind -> state.items.any { it.kind == kind } }
         val rarities = orderRarities(state.items.map { it.rarity })
-        if (kinds.isNotEmpty()) {
-            FilterRow("类型", listOf<String?>(null) + kinds, filter.kind, { KIND_LABELS[it] ?: it }) {
-                onFilter(filter.copy(kind = it))
-            }
-        }
-        if (rarities.size > 1) {
-            FilterRow("稀有度", listOf<String?>(null) + rarities, filter.rarity, { it }) {
-                onFilter(filter.copy(rarity = it))
+        if (kinds.isNotEmpty() || rarities.size > 1) {
+            Surface(shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    if (kinds.isNotEmpty()) {
+                        FilterRow("类型", kinds, filter.kind, { KIND_LABELS[it] ?: it }) {
+                            onFilter(filter.copy(kind = it))
+                        }
+                    }
+                    if (rarities.size > 1) {
+                        // If a pack lists the same tier in multiple languages, keep the options distinguishable.
+                        val counts = rarities.groupingBy { rarityStyle(it) }.eachCount()
+                        FilterRow("稀有度", rarities, filter.rarity, { name ->
+                            rarityStyle(name)?.takeIf { counts[it] == 1 }?.code ?: name
+                        }) {
+                            onFilter(filter.copy(rarity = it))
+                        }
+                    }
+                }
             }
         }
     }
@@ -315,34 +366,69 @@ private fun CardsHeader(itemCount: Int, state: DetailState, visibleCount: Int, f
 @Composable
 private fun FilterRow(
     name: String,
-    options: List<String?>,
+    options: List<String>,
     current: String?,
     label: (String) -> String,
     onSelect: (String?) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
+        Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(min = 44.dp))
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (option in options) {
+        val scroll = rememberScrollState()
+        val colors = MaterialTheme.colorScheme
+        val dark = LocalGalleryDark.current
+        LaunchedEffect(current) { if (current == null) scroll.scrollTo(0) }
+        Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (option in listOf<String?>(null) + options) {
+                val tier = rarityStyle(option)
+                val text = option?.let(label) ?: "全部"
                 FilterChip(
                     selected = option == current,
                     onClick = { onSelect(option) },
-                    shape = CircleShape,
-                    border = if (option == current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    label = { Text(if (option == null) "全部" else label(option)) },
+                    shape = RoundedCornerShape(11.dp),
+                    border = null,
+                    label = {
+                        Text(text, Modifier.clearAndSetSemantics {
+                            contentDescription = name + (if (tier != null) option else text)
+                        }, fontWeight = FontWeight.Bold)
+                    },
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = tier?.light?.copy(alpha = if (dark) 0.14f else 0.24f) ?: colors.surfaceContainerHigh,
+                        labelColor = (if (dark) tier?.light else tier?.ink) ?: colors.onSurfaceVariant,
+                        selectedContainerColor = colors.primary,
+                        selectedLabelColor = colors.onPrimary,
                     ),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RarityBadge(name: String) {
+    val tier = rarityStyle(name)
+    if (tier == null) {
+        Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    val dark = LocalGalleryDark.current
+    val ink = if (dark) tier.light else tier.ink
+    val wash = Brush.horizontalGradient(listOf(
+        tier.light.copy(alpha = if (dark) 0.22f else 0.40f),
+        tier.light.copy(alpha = if (dark) 0.10f else 0.17f),
+    ))
+    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(wash)
+        .clearAndSetSemantics { contentDescription = "稀有度 $name" }
+        .padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(11.dp), tint = ink)
+        Text(tier.code, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold,
+            color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -379,10 +465,11 @@ private fun CardTile(
             }
             Text(item.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium,
                 minLines = titleLines, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.padding(top = 7.dp).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(item.rarity ?: "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f)) {
+                    item.rarity?.let { RarityBadge(it) }
+                }
                 KIND_LABELS[item.kind]?.let { label ->
                     val icon = Modifier.size(18.dp).clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer).padding(2.dp)
