@@ -4,21 +4,35 @@ import { animate, arrangeArtists } from "../motion.js";
 import {
   artwork, favoriteButton, fill, h, icon, iconButton, notice, setArtwork, setChecked, syncList, updateFavorite,
 } from "../dom.js";
-import { preferenceChanged, refreshCatalog, state, toggleFavorite } from "../state.js";
+import { book, drawArtists, loadBook, preferenceChanged, refreshCatalog, state, toggleFavorite } from "../state.js";
 
-export function artistsView({ open }) {
+export function artistsView({ open, switchMode }) {
   const { preferences } = state;
+  let drawMode = false;
   const count = h("span");
-  const banner = h("header", { class: "collection-banner" },
-    h("div", { class: "stage-art", "aria-hidden": "true" }),
-    h("div", { class: "ticket-stub", "aria-hidden": "true" },
-      icon("star"), h("span", { class: "barcode" }), icon("star")),
-    h("div", { class: "star-trail", "aria-hidden": "true" },
-      icon("star"), icon("star"), icon("star"), icon("star"), icon("star")),
-    h("div", { class: "banner-copy" },
-      h("p", { class: "eyebrow", lang: "en" }, icon("star"), "DiiCa LIVE"),
-      h("h1", { text: "艺人图鉴" }),
-      h("p", { class: "artist-count" }, icon("artists"), count)));
+  function ticket(play) {
+    const mode = play ? "draw" : "gallery";
+    const title = play ? "星光抽卡" : "看图图鉴";
+    return h("button", { class: `collection-banner mode-${mode}`, type: "button", "aria-label": title,
+      onclick: () => { if (drawMode !== play) switchMode(play); } },
+      play ? h("span", { class: "mode-fan", "aria-hidden": "true" },
+        ["ur", "sealed", "limited"].map((code) => h("img", { src: `icons/draw/${code}.webp`, alt: "" })))
+        : h("span", { class: "stage-art", "aria-hidden": "true" }),
+      h("span", { class: "ticket-stub", "aria-hidden": "true" },
+        icon("star"), h("span", { class: "barcode" }), icon("star")),
+      h("span", { class: "star-trail", "aria-hidden": "true" },
+        icon("star"), icon("star"), icon("star"), icon("star"), icon("star")),
+      h("span", { class: "banner-copy" },
+        h("span", { class: "eyebrow", lang: "en" }, icon("star"), play ? "STAR DRAW" : "DiiCa LIVE"),
+        h("span", { class: "mode-title", text: title }),
+        h("span", { class: "mode-caption" }, icon(play ? "album" : "photo"), play ? "模拟抽卡 · 收集卡片" : "浏览卡片 · 保存原图")),
+      h("span", { class: "mode-check" }, icon("check")));
+  }
+  const gallery = ticket(false);
+  const draw = ticket(true);
+  const banner = h("nav", { class: "mode-choices", "aria-label": "选择模式" }, gallery, draw);
+  const prompt = h("h1");
+  const headline = h("div", { class: "artist-headline" }, icon("star"), prompt, count);
 
   let favoritesOnly = false;
   const allCount = h("span");
@@ -49,7 +63,7 @@ export function artistsView({ open }) {
   const empty = h("div", { class: "search-empty", hidden: true },
     h("div", { class: "empty-art", "aria-hidden": "true" }, icon("star"), icon("heart"), icon("search"), icon("star")),
     emptyTitle, emptyHint, reset);
-  const el = h("section", { class: "view" }, banner, tools, notices, grid, empty);
+  const el = h("section", { class: "view" }, banner, headline, tools, notices, grid, empty);
 
   function filter(favorites) {
     if (favoritesOnly === favorites) return;
@@ -119,8 +133,13 @@ export function artistsView({ open }) {
     }
   }
 
-  function update() {
-    const { artists, catalogLoading, catalogErrors } = state;
+  function update(mode) {
+    if (typeof mode === "boolean") drawMode = mode;
+    setChecked(gallery, !drawMode);
+    setChecked(draw, drawMode);
+    prompt.textContent = drawMode ? "选择抽卡艺人" : "艺人图鉴";
+    const { catalogLoading, catalogErrors } = state;
+    const artists = drawMode ? drawArtists() : state.artists;
     const { all, favorites } = artistResults(artists, search.value, preferences);
     const filtered = favoritesOnly ? favorites : all;
     const list = preferences.layout === "list";
@@ -139,6 +158,7 @@ export function artistsView({ open }) {
     empty.hidden = !!filtered.length || !artists.length || catalogLoading;
     if (!empty.hidden) updateEmpty(all !== artists, all.length > 0 && favoritesOnly);
     fill(notices,
+      drawMode && book.error ? notice(book.error, loadBook) : null,
       catalogErrors.size
         ? notice(`部分来源暂时无法读取：${[...catalogErrors].map(([name, error]) => `${name}（${error}）`).join("；")}`,
           catalogLoading ? null : refreshCatalog)

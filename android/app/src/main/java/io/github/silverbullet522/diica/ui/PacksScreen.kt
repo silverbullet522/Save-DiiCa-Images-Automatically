@@ -66,21 +66,24 @@ fun PacksScreen(
     actions: AppActions,
     artistKey: String,
     onBack: () -> Unit,
-    onDraw: (Collection) -> Unit,
+    onAlbum: ((Collection) -> Unit)? = null,
     onOpen: (Collection) -> Unit,
 ) {
-    val artist = viewModel.artist(artistKey)
+    val drawing = onAlbum != null
+    val saved = if (drawing) viewModel.savedDraws.values.filter { it.artist.key == artistKey } else emptyList()
+    val artist = viewModel.artist(artistKey) ?: saved.firstOrNull()?.artist
     val packState = viewModel.packList(artistKey)
-    val packs = packState.packs.orEmpty()
+    val packs = (packState.packs.orEmpty() + saved.map { it.pack }).distinctBy { it.id }
     val status by viewModel.download.collectAsState()
     // Keyed on packState too: a refresh drops the old list, and this asks for a new one.
-    LaunchedEffect(artist, packState) { if (artist != null) viewModel.requestPacks(artistKey) }
+    LaunchedEffect(viewModel.artist(artistKey), packState) { viewModel.requestPacks(artistKey) }
     val selected = viewModel.selectedPacks[artistKey].orEmpty()
     val gridState = rememberLazyGridState()
     Scaffold(
-        topBar = { AppTopBar("艺人卡包", onBack = onBack, onSaveLocation = actions.showSaveLocation) },
+        topBar = { AppTopBar(if (drawing) "星光抽卡" else "艺人卡包", onBack = onBack,
+            onSaveLocation = if (drawing) null else actions.showSaveLocation) },
         bottomBar = {
-            Column {
+            if (!drawing) Column {
                 DownloadPanel(status, viewModel::cancelDownload, viewModel::dismissDownload)
                 if (artist != null) {
                     val chosen = packs.filter { it.id in selected }
@@ -114,11 +117,16 @@ fun PacksScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ArtistHeader(artist, packState, Modifier.cardEntrance(0, gridState))
+                ArtistHeader(artist, packState, Modifier.cardEntrance(0, gridState),
+                    if (drawing) "共 ${packs.size} 个卡包 · 已抽过 ${saved.size} 包" else null)
             }
             packState.error?.let { error ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    NoticeCard("卡包列表读取失败：$error", onRetry = { viewModel.requestPacks(artistKey) })
+                    NoticeCard(when {
+                        saved.isNotEmpty() -> "无法更新卡包列表，正在显示本地卡包。"
+                        drawing -> "卡包列表读取失败，请检查网络。"
+                        else -> "卡包列表读取失败：$error"
+                    }, onRetry = { viewModel.requestPacks(artistKey) }, alert = saved.isEmpty())
                 }
             }
             if (packState.packs != null && packs.isEmpty()) {
@@ -126,7 +134,7 @@ fun PacksScreen(
                     NoticeCard("这位艺人暂无公开卡包。", onRetry = null, alert = false)
                 }
             }
-            if (packState.loading) {
+            if (packState.loading && packs.isEmpty()) {
                 items(3) {
                     Column {
                         Placeholder(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO))
@@ -138,8 +146,10 @@ fun PacksScreen(
                 }
             }
             itemsIndexed(packs, key = { _, pack -> pack.id }) { index, pack ->
-                PackCard(pack, pack.id in selected, modifier = Modifier.cardEntrance(index + 1, gridState),
-                    reveal = index == 0, onOpen = { onOpen(pack) }, onDraw = { onDraw(pack) },
+                PackCard(pack, !drawing && pack.id in selected, modifier = Modifier.cardEntrance(index + 1, gridState),
+                    reveal = index == 0, onOpen = { onOpen(pack) },
+                    saved = if (drawing) viewModel.savedDraws[DrawKey(pack)] else null,
+                    onAlbum = onAlbum?.let { open -> { open(pack) } },
                     onToggle = { viewModel.togglePack(artistKey, pack.id) })
             }
         }
@@ -147,7 +157,7 @@ fun PacksScreen(
 }
 
 @Composable
-private fun ArtistHeader(artist: ArtistRecord, state: PackListState, modifier: Modifier) {
+private fun ArtistHeader(artist: ArtistRecord, state: PackListState, modifier: Modifier, drawSubtitle: String?) {
     val colors = MaterialTheme.colorScheme
     val packs = state.packs.orEmpty()
     val cover = packs.firstOrNull()?.previewUri ?: artist.avatarUri
@@ -167,18 +177,19 @@ private fun ArtistHeader(artist: ArtistRecord, state: PackListState, modifier: M
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(13.dp), tint = colors.primary)
-                    Text("ARTIST", color = colors.primary, style = MaterialTheme.typography.labelSmall,
+                    Text(if (drawSubtitle == null) "ARTIST" else "STARLIGHT",
+                        color = colors.primary, style = MaterialTheme.typography.labelSmall,
                         letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(artist.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold, color = colors.onSurface)
-                Text(when {
+                Text(drawSubtitle ?: when {
                     state.packs != null -> "${packs.size} 个卡包 · ${packs.sumOf { it.itemCount }} 张卡片"
                     state.error != null -> "卡包读取失败"
                     else -> "正在读取卡包…"
                 }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            ArtistFavorite(artist)
+            if (drawSubtitle == null) ArtistFavorite(artist)
         }
     }
 }
@@ -190,7 +201,8 @@ private fun PackCard(
     modifier: Modifier,
     reveal: Boolean,
     onOpen: () -> Unit,
-    onDraw: () -> Unit,
+    saved: SavedPack?,
+    onAlbum: (() -> Unit)?,
     onToggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -218,7 +230,7 @@ private fun PackCard(
                     .background(colors.surfaceVariant).foilSweep(Palette.Lavender, selected, coverReady),
             )
             Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(alpha = 0.28f), shape))
-            CheckCircle(selected, pack.title, onToggle, Modifier.align(Alignment.TopEnd))
+            if (onAlbum == null) CheckCircle(selected, pack.title, onToggle, Modifier.align(Alignment.TopEnd))
         }
         Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,
             (if (selected) colors.tertiaryContainer else colors.primaryContainer).copy(alpha = 0.38f))))
@@ -226,12 +238,12 @@ private fun PackCard(
             Text(pack.title, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (onAlbum != null) DrawPackControls(pack, saved, onOpen, onAlbum)
+            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TypeChip("${pack.itemCount} 张")
                 Icon(Icons.Default.DateRange, "公开日期", Modifier.size(15.dp), tint = colors.onSurfaceVariant)
                 Text(formatPublicDate(pack.publishedAtMs), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant)
-                DrawEntry(onDraw, compact = true)
             }
         }
     }

@@ -34,6 +34,7 @@ export function galleryPreferences(storage) {
 
   let theme = read("theme");
   let layout = read("layout");
+  let sound = read("sound") !== "off";
   if (!themes.includes(theme)) theme = "system";
   if (!layouts.includes(layout)) layout = "grid";
   const favorites = readFavorites();
@@ -41,6 +42,11 @@ export function galleryPreferences(storage) {
   return {
     get theme() { return theme; },
     get layout() { return layout; },
+    get sound() { return sound; },
+    setSound(enabled) {
+      sound = !!enabled;
+      return save("sound", sound ? "on" : "off");
+    },
     get favoriteCount() { return favorites.size; },
     resolvedTheme(systemDark) {
       return theme === "system" ? (systemDark ? "dark" : "light") : theme;

@@ -1,5 +1,6 @@
 package io.github.silverbullet522.diica
 
+import io.github.silverbullet522.diica.data.ArtistRecord
 import io.github.silverbullet522.diica.data.Collection
 import io.github.silverbullet522.diica.data.Detail
 import io.github.silverbullet522.diica.data.DetailPage
@@ -11,6 +12,7 @@ import io.github.silverbullet522.diica.ui.DrawPool
 import io.github.silverbullet522.diica.ui.DrawSession
 import io.github.silverbullet522.diica.ui.RarityStyle
 import io.github.silverbullet522.diica.ui.rarityStyle
+import io.github.silverbullet522.diica.ui.recordDraw
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -21,6 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawPoolTest {
+    private fun DrawSession.draw(pool: DrawPool, count: Int) {
+        val artist = ArtistRecord("DiiCa:artist", Sources.DiiCa, "artist", "Artist", null)
+        commit(recordDraw(artist, page(null).detail.collection, counts, pool.draw(count)))
+    }
+
     private fun card(id: String, rarity: String? = id) = Item(id, "Limited UR $id", null, rarity = rarity)
     private fun page(next: String?, vararg cards: Item) = DetailPage(Detail(
         Collection(Sources.DiiCa, "pack", "Pack", "artist", "Artist", 99),

@@ -2,7 +2,7 @@
 import { KIND_LABELS, formatPublicDate, orderRarities, rarityTier } from "../catalog.js";
 import { galleryMotion } from "../motion.js";
 import {
-  artwork, checkCircle, drawButton, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
+  artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
 } from "../dom.js";
 import { startDownload, status } from "../download.js";
 import {
@@ -16,7 +16,7 @@ const SMALL_CARD_WIDTH = 159; // smallUri card fronts are 159 px wide
 export const gridImageUri = (item, tileWidthPx) =>
   (tileWidthPx <= SMALL_CARD_WIDTH * 1.25 ? item.smallUri : item.mediumUri) ?? item.smallUri ?? item.uri;
 
-export function detailView({ artistKey, packId, openCard, openDraw }) {
+export function detailView({ artistKey, packId, openCard }) {
   const missing = h("div", { class: "center-row" });
   const cover = artwork("cover detail-cover", "cards", false);
   const title = h("h1", { class: "detail-title" });
@@ -46,18 +46,17 @@ export function detailView({ artistKey, packId, openCard, openDraw }) {
         h("hr"),
         h("h2", { class: "minor-title", text: "介绍" }),
         description, more)),
-    h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded,
-      drawButton(() => openDraw(packId))),
+    h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded),
     filters, grid, footer);
   const el = h("section", { class: "view detail" }, missing, body);
   const stopMotion = galleryMotion(el, grid);
 
   const current = () => findPack(artistKey, packId);
-  const shown = () => detailState(packId).header?.collection ?? current();
+  const shown = () => detailState(packId, artistKey).header?.collection ?? current();
   const bar = selectionBar({
     clear: () => clearSelectedItems(packId),
     downloadSelected() {
-      const detail = detailState(packId);
+      const detail = detailState(packId, artistKey);
       const chosen = detail.items.filter((item) => selectedItems(packId).has(item.id));
       if (chosen.length) startDownload({ pack: shown(), items: chosen, context: [...detail.items] });
     },
@@ -156,7 +155,7 @@ export function detailView({ artistKey, packId, openCard, openDraw }) {
 
   function loadMore() {
     const collection = current();
-    const detail = detailState(packId);
+    const detail = detailState(packId, artistKey);
     if (collection && !detail.loading && !detail.complete && !detail.error) requestNextPage(collection);
   }
 
@@ -176,7 +175,7 @@ export function detailView({ artistKey, packId, openCard, openDraw }) {
       return;
     }
     missing.hidden = true;
-    const detail = detailState(packId);
+    const detail = detailState(packId, artistKey);
     if (!detail.items.length && !detail.loading && !detail.complete && !detail.error) requestNextPage(collection);
     const pack = shown();
     const coverUri = collection.previewUri ?? detail.header?.coverUri;
@@ -196,7 +195,7 @@ export function detailView({ artistKey, packId, openCard, openDraw }) {
     }
 
     const filter = filterOf(packId);
-    const visible = visibleItems(packId);
+    const visible = visibleItems(packId, artistKey);
     const progress = `已加载 ${detail.items.length} / ${pack.itemCount} 张`;
     loaded.textContent = filter.kind || filter.rarity ? `显示 ${visible.length} 张 · ${progress}` : progress;
     updateFilters(detail, filter);

@@ -10,6 +10,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed `
   --add-data "$PSScriptRoot/assets/app.ico;assets" `
   --add-data "$PSScriptRoot/assets/collection-stage.webp;assets" `
   --add-data "$PSScriptRoot/assets/collection-night.webp;assets" `
+  --add-data "$PSScriptRoot/assets/sounds/*.wav;assets/sounds" `
   --add-data "$PSScriptRoot/assets/NotoSansCJKsc-Regular.ttf;assets" `
   --add-data "$PSScriptRoot/assets/NotoSansCJKsc-Bold.ttf;assets" `
   --add-data "$PSScriptRoot/assets/OFL.txt;assets" `

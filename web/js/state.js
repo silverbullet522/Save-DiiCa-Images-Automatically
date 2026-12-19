@@ -2,6 +2,7 @@
 import { Api, DownloadError, Sources, isAbort } from "./api.js";
 import { itemMatches, orderArtists, sortPacks } from "./catalog.js";
 import { galleryPreferences } from "./preferences.js";
+import { bookKey, readProgress, storageMessage } from "./draw-book.js";
 
 export const api = new Api();
 
@@ -42,6 +43,48 @@ export const state = {
 export function preferenceChanged(saved) {
   state.temporaryPreferences = !saved;
   emit();
+}
+
+// Local draw data is never mixed into the public gallery or the download queue.
+export const book = { entries: new Map(), loading: false, ready: false, error: null };
+
+export function loadBook() {
+  if (book.loading) return;
+  book.loading = true;
+  book.error = null;
+  emit();
+  readProgress().then((rows) => {
+    for (const row of rows) {
+      if ((book.entries.get(row.key)?.total ?? 0) <= row.total) book.entries.set(row.key, row);
+    }
+    book.ready = true;
+  }).catch((error) => {
+    book.error = storageMessage(error);
+  }).finally(() => {
+    book.loading = false;
+    emit();
+  });
+}
+
+export function rememberRound(progress) {
+  book.entries.set(progress.key, progress);
+  emit();
+}
+
+export function drawArtists() {
+  const all = new Map(state.artists.map((artist) => [artist.key, artist]));
+  for (const { artist } of book.entries.values()) {
+    if (!all.has(artist.key)) all.set(artist.key, artist);
+  }
+  return [...all.values()];
+}
+
+export function drawPacks(artistKey, online) {
+  const all = new Map(online.map((pack) => [pack.id, pack]));
+  for (const { artist, pack } of book.entries.values()) {
+    if (artist.key === artistKey && !all.has(pack.id)) all.set(pack.id, pack);
+  }
+  return [...all.values()];
 }
 
 export function toggleFavorite(artistKey) {
@@ -111,17 +154,20 @@ export function requestPacks(artistKey) {
 }
 
 /** Cards of one pack, loaded page by page with the API cursor. */
-export function detailState(packId) {
-  let detail = details.get(packId);
+const detailKey = (packId, owner) => owner ? bookKey(owner, packId) : packId;
+export const cachedDetail = (packId, owner) => details.get(detailKey(packId, owner));
+
+export function detailState(packId, owner) {
+  let detail = cachedDetail(packId, owner);
   if (!detail) {
     detail = { header: null, items: [], cursor: null, seenCursors: new Set(), complete: false, loading: false, error: null };
-    details.set(packId, detail);
+    details.set(detailKey(packId, owner), detail);
   }
   return detail;
 }
 
 export function requestNextPage(collection) {
-  const detail = detailState(collection.id);
+  const detail = detailState(collection.id, collection.source?.name);
   if (detail.loading || detail.complete) return;
   detail.loading = true;
   detail.error = null;
@@ -156,9 +202,9 @@ export function setFilter(packId, filter) {
   emit();
 }
 
-export function visibleItems(packId) {
+export function visibleItems(packId, owner) {
   const filter = filterOf(packId);
-  return detailState(packId).items.filter((item) => itemMatches(item, filter.kind, filter.rarity));
+  return detailState(packId, owner).items.filter((item) => itemMatches(item, filter.kind, filter.rarity));
 }
 
 function toggle(map, key, id) {

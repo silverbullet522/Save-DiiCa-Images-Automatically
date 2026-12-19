@@ -7,6 +7,7 @@ import math
 import os
 import queue
 import re
+import sqlite3
 import sys
 import threading
 import tkinter as tk
@@ -21,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk, UnidentifiedIm
 from gallery_art import avatar_ring, preview_glow, stage_background, symbol
 from gallery_motion import Animator, CardStage, ease_out, foil, motion_enabled
 from gallery_preferences import Preferences, THEMES, preferences_path
+from draw_log import DrawLog
 
 from downloader import (
     SOURCES,
@@ -1274,6 +1276,7 @@ class ScrollableArea(tk.Frame):
 
 class DownloaderApp:
     draw_window = None
+    draw_mode = False
 
     def __init__(self, root: tk.Tk) -> None:
         global UI_SCALE, colors
@@ -1312,6 +1315,7 @@ class DownloaderApp:
         self.view_generation = 0
         self.detail_states: dict[str, DetailState] = {}
         self.draw_pools = {}
+        self.draw_log = DrawLog(preferences_path().with_name("draws.sqlite3"))
         self.detail_cancel = threading.Event()
         self.detail_request_counter = 0
         self.selected_packs: dict[str, set[str]] = {}
@@ -1421,7 +1425,7 @@ class DownloaderApp:
             self._render_artists()
             if search_focus:
                 self.search.focus_set()
-        elif self.view == "packs":
+        elif self.view in ("packs", "saved"):
             self._render_packs()
         else:
             self._render_detail()
@@ -1445,8 +1449,13 @@ class DownloaderApp:
             mark._photo = shape_photo(px(5), px(20), px(2), PINK)
             mark.create_image(0, 0, image=mark._photo, anchor="nw")
         mark.pack(side="left")
-        label(bar, "DiiCa", 16, True, fg=colors.accent).pack(side="left", padx=(px(10), px(5)))
-        label(bar, "图鉴", 14, True).pack(side="left", padx=(0, px(16)))
+        label(bar, "DiiCa", 16, True, fg=colors.accent).pack(side="left", padx=(px(8), px(18)))
+        self.mode_buttons = []
+        for mode, title, glyph in ((False, "看图图鉴", "grid"), (True, "星光抽卡", "spark")):
+            button = self._button(bar, title, lambda m=mode: self._switch_mode(m), icon=glyph)
+            button.pack(side="left", padx=(0, px(5)))
+            self.mode_buttons.append(button)
+        self._paint_mode()
         self.theme_button = self._button(bar, "夜间" if colors.dark else "日间", self._theme_menu,
                                          variant="ghost", icon="night" if colors.dark else "day")
         self.theme_button.pack(side="right", padx=(px(8), 0))
@@ -1461,7 +1470,7 @@ class DownloaderApp:
         self.breadcrumb.pack(side="left", fill="x", expand=True, padx=(px(8), px(16)))
         self.breadcrumb.bind("<Configure>", self._fit_breadcrumb)
 
-        status_dock = tk.Frame(self.root, bg=colors.tint)
+        self.status_dock = status_dock = tk.Frame(self.root, bg=colors.tint)
         status_dock.pack(side="bottom", fill="x")
         tk.Frame(status_dock, bg=colors.border, height=hairline()).pack(fill="x")
         self.status_row = row = tk.Frame(status_dock, bg=colors.tint)
@@ -1501,7 +1510,7 @@ class DownloaderApp:
     def _build_search(self, parent: tk.Widget) -> None:
         # Keep the Entry outside the re-rendered grid so typing and IME selection
         # survive results arriving and the window being resized.
-        width, height = px(280), max(px(38), linespace(10) + px(12))
+        width, height = px(216), max(px(38), linespace(10) + px(12))
         box = tk.Canvas(parent, width=width, height=height, bg=colors.card, bd=0, highlightthickness=0)
         box.pack(side="left")
         box._backgrounds = [shape_photo(width, height, height // 2, colors.bg, outline=c)
@@ -1724,10 +1733,12 @@ class DownloaderApp:
         return (self._content_width() - (columns - 1) * px(GAP)) // columns
 
     def _scroll_key(self) -> str:
+        if self.view == "saved":
+            return "saved"
         if self.view == "artists":
             return "artists"
         if self.view == "packs" and self.artist:
-            return "packs:" + self.artist.key
+            return ("draw:" if self.draw_mode else "packs:") + self.artist.key
         if self.collection:
             return "detail:" + self.collection.source.name + ":" + self.collection.id
         return "artists"
@@ -1787,7 +1798,7 @@ class DownloaderApp:
         left = px(128)
         packs = self._packs(artist)
         if packs and width - left - px(535) >= measure_font(19, True).measure(artist.name):
-            self.pack_fan = PackFan(band, packs, self.gallery_motion, self._open_collection,
+            self.pack_fan = PackFan(band, packs, self.gallery_motion, self._open_pack,
                                     (width - px(350), cy))
         title = fit_text(artist.name, measure_font(19, True), width - left - px(215))
         band.create_text(left, cy-px(15), text=title, font=ui_font(19, True), fill=colors.ink, anchor="w")
@@ -1968,11 +1979,70 @@ class DownloaderApp:
         else:
             self.gallery_motion.cancel(button)
 
+    def _paint_mode(self):
+        for mode, button in enumerate(self.mode_buttons):
+            active = "gold" if mode else "primary"
+            button.configure(variant=active if self.draw_mode == mode else "ghost")
+
+    def _switch_mode(self, draw: bool):
+        if self.draw_mode == draw:
+            return
+        if self.view in ("detail", "saved"):
+            self._back()
+        self._remember_scroll()
+        self.draw_mode = draw
+        self._paint_mode()
+        if self.view == "artists":
+            self._render_artists(keep_pixels=True)
+        else:
+            self._render_packs()
+
+    def _draw_overview(self):
+        try:
+            return self.draw_log.overview()
+        except (OSError, sqlite3.Error):
+            self._notice(self.content, "暂时无法读取本地抽卡记录，请检查存储空间和文件权限。")
+            return {}
+
+    def _draw_banner(self, banner, width, height):
+        from draw_art import card_back, star_stage
+        sky = star_stage(width, round(width * .48))
+        start = (sky.height - height) // 2
+        banner._photo = ImageTk.PhotoImage(round_corners(
+            sky.crop((0, start, width, start + height)), px(22)))
+        banner.create_image(0, 0, image=banner._photo, anchor="nw")
+        summary = self._draw_overview()
+        total = sum(pair[0] for pair in summary.values())
+        owned = sum(pair[1] for pair in summary.values())
+        lines = [
+            ("✦    S T A R L I G H T    ✦", 10, "#ffdb90", -42),
+            ("星光抽卡", 24, WHITE, -3),
+            (f"累计 {total} 抽     ·     收集 {owned} 张     ·     点亮 {len(summary)} 个卡包"
+             if total else "选择艺人和卡包，点亮你的第一张卡", 11, "#e1d8ff", 42),
+        ]
+        for text, size, color, y in lines:
+            banner.create_text(px(54), height // 2 + px(y), text=text,
+                               font=ui_font(size, size != 11), fill=color, anchor="w")
+        cards = []
+        for i, tier in ((-2, "n"), (2, "r"), (-1, "sr"), (1, "ur"), (0, "limited")):
+            card = card_back(round(height * .54), round(height * .85), tier)
+            image = ImageTk.PhotoImage(card.rotate(-i * 12, Image.Resampling.BICUBIC, expand=True))
+            cards.append((i, image, banner.create_image(width * .76, height // 2, image=image)))
+        banner._cards = cards
+        def fan(t):
+            for i, _, obj in cards:
+                banner.coords(obj, width * .76 + i * height * (.1 + .31 * ease_out(t)),
+                              height * (.49 + abs(i) * .12) + px(12) * (1 - t))
+        self.gallery_motion.play(banner, 530, fan)
+
     def _artist_banner(self, parent: tk.Frame, matches: int) -> None:
         width = self._content_width()
         height = max(px(144), min(px(192), round(width * .15)))
         banner = tk.Canvas(parent, width=width, height=height, bd=0, bg=colors.bg, highlightthickness=0)
         banner.pack(fill="x", padx=self._edge(), pady=(0, px(14)))
+        if self.draw_mode:
+            self._draw_banner(banner, width, height)
+            return
         artwork = "collection-night.webp" if colors.dark else "collection-stage.webp"
         art = stage_background(width, height, asset_path(artwork), colors.dark)
         banner._photo = ImageTk.PhotoImage(round_corners(art, px(22)))
@@ -2015,6 +2085,9 @@ class DownloaderApp:
                                          lambda: self._choose_tab(True), icon="loved" if self.favorites_only else "heart",
                                          variant="favorite" if self.favorites_only else "ghost")
         self.favorite_tab.pack(side="left", padx=px(6))
+        if self.draw_mode:
+            self._button(bar, "我的卡包", self._saved_packs, variant="soft",
+                         icon="stack").pack(side="left", padx=px(4))
         compact = self.preferences.compact
         for is_list, title, icon in ((True, "列表", "list"), (False, "网格", "grid")):
             self._button(bar, title, lambda mode=is_list: self._set_layout(mode),
@@ -2138,43 +2211,74 @@ class DownloaderApp:
               wraplength=max(px(240), self._content_width() - px(180))).pack(
                   side="left", fill="x", expand=True, padx=px(12), pady=px(12))
 
+    def _saved_packs(self):
+        self._remember_scroll()
+        self.view = "saved"
+        self.revealed.clear()
+        self._render_packs()
+
     def _render_packs(self, keep_pixels: bool = False) -> None:
-        if self.view != "packs" or self.artist is None:
+        saved = self.view == "saved"
+        if not saved and (self.view != "packs" or self.artist is None):
             return
         content, pixels = self._begin_render(keep_pixels)
         artist = self.artist
-        state = self.pack_lists.setdefault(artist.key, PackList())
-        packs = state.packs or ()
         self.back_button.configure(state="normal")
-        self._set_breadcrumb(["艺人", artist.name])
-        subtitle = (f"{len(packs)} 个卡包" if state.packs is not None else
-                    "正在读取卡包…" if state.loading else "")
-        self._artist_heading(content, artist, subtitle)
-        if state.error:
-            self._notice(content, "卡包列表读取失败：" + state.error,
-                         retry=lambda a=artist: self._retry_packs(a))
-        elif state.packs is not None and not packs:
-            self._notice(content, "这位艺人暂无公开卡包。", alert=False)
+        summary = self._draw_overview() if self.draw_mode else {}
+        if saved:
+            self._set_breadcrumb(["星光抽卡", "我的卡包"])
+            try:
+                packs = self.draw_log.saved_packs()
+            except (OSError, sqlite3.Error):
+                self._notice(content, "暂时无法打开我的卡包。", retry=self._render_packs)
+                self._update_actions()
+                self.scroll.restore_pixels(pixels)
+                return
+            if packs:
+                label(content, "我的卡包", 18, True).pack(anchor="w", padx=self._edge())
+                label(content, "按最近抽卡排序   ·   本机保存的卡池与收集进度",
+                      10, fg=colors.muted).pack(anchor="w", padx=self._edge(), pady=(px(6), px(20)))
+            else:
+                self._notice(content, "还没有抽卡记录。选择艺人开始抽卡，卡包会自动收录到这里。",
+                             alert=False)
+            selected = set()
+        else:
+            self._set_breadcrumb(["艺人", artist.name])
+            state = self.pack_lists.setdefault(artist.key, PackList())
+            packs = state.packs or ()
+            selected = self.selected_packs.setdefault(artist.key, set())
+            subtitle = (f"{len(packs)} 个卡包" if state.packs is not None else
+                        "正在读取卡包…" if state.loading else "")
+            if self.draw_mode and packs:
+                played = sum((pack.source.name, pack.id) in summary for pack in packs)
+                subtitle += f"   ·   已点亮 {played} 个"
+            self._artist_heading(content, artist, subtitle)
+            if state.error:
+                self._notice(content, "卡包列表读取失败：" + state.error,
+                             retry=lambda a=artist: self._retry_packs(a))
+            elif state.packs is not None and not packs:
+                self._notice(content, "这位艺人暂无公开卡包。", alert=False)
         columns = self._columns("packs")
         width = self._tile_width(columns)
         inset = px(12)
         cover_width = width - 2 * inset
         cover_height = round(cover_width * COVER_RATIO)
-        selected = self.selected_packs.setdefault(artist.key, set())
         title_font = measure_font(11, True)
-        titles = [compact_title(pack.title, title_font, cover_width - px(2))
+        titles = [compact_title((pack.artist + " · " if saved else "") + pack.title, title_font, cover_width - px(2))
                   for pack in packs]
         lines = max((title.count("\n") + 1 for title in titles), default=1)
         meta_height = max(RoundedButton.height_for(True), px(26))
         height = (2 * inset + cover_height + px(12) + lines * title_font.metrics("linespace")
                   + px(10) + meta_height)
+        if self.draw_mode:
+            height += px(44)
         grid = self._grid(content, columns)
         for index, pack in enumerate(packs):
             outer, inner = self._card(grid, index, columns, width, height, inset,
-                                      pack.id in selected)
+                                      not self.draw_mode and pack.id in selected)
             cover, image = self._image_frame(inner, cover_width, cover_height, radius=px(11))
             cover.pack(anchor="w")
-            go = lambda p=pack: self._open_collection(p)
+            go = lambda p=pack: self._open_pack(p)
             self._register_image("pack:" + pack.id, image, cover, pack.preview_uri,
                                  (cover_width, cover_height), on_click=go, radius=px(11), tile=outer)
             self._bind_tile_keys(outer, go)
@@ -2185,6 +2289,26 @@ class DownloaderApp:
             info = tk.Frame(inner, bg=colors.card, height=meta_height)
             info.pack(side="bottom", fill="x")
             info.pack_propagate(False)
+            if self.draw_mode:
+                key = (pack.source.name, pack.id)
+                total, owned = summary.get(key, (0, 0))
+                size = pack.item_count
+                pool = self.draw_pools.get(key)
+                if pool and total == pool.total:
+                    size, owned = pool.size, len(pool.seen)
+                line = tk.Frame(inner, bg=colors.card)
+                line.pack(side="bottom", fill="x", pady=(0, px(9)))
+                label(line, f"已收集 {owned} / {size}", 9, True, fg=colors.accent_dark).pack(side="left")
+                text = "✦ 全套集齐" if size and owned == size else f"累计 {total} 抽"
+                label(line, text, 9, fg=colors.muted).pack(side="right")
+                rail = ProgressBar(inner, cover_width, px(4))
+                rail.configure(value=100 * owned / max(1, size))
+                rail.pack(side="bottom", pady=(0, px(5)))
+                self._button(info, "抽卡图鉴", lambda p=pack: self._open_draw(p, "album"),
+                             variant="soft", icon="stack", small=True).pack(side="left")
+                self._button(info, "抽卡", go, primary=True, icon="spark",
+                             min_width=px(94), small=True).pack(side="right")
+                continue
             holder: dict[str, object] = {"card": outer}
             def toggle(p=pack, h=holder):
                 if p.id in selected:
@@ -2198,22 +2322,26 @@ class DownloaderApp:
             button = self._selection_button(inner, pack.id in selected, toggle)
             holder["button"] = button
             button.overlay(image, px(7))
-            self._button(info, "模拟抽卡", lambda p=pack: self._open_draw(p),
-                         variant="soft", icon="spark", small=True).pack(side="right")
             count = self._chip(info, f"{pack.item_count} 张", icon="stack")
             date = format_public_date(pack.published_at_ms)
-            if measure_font(9).measure(date) + int(count.cget("width")) + px(134) > cover_width:
+            if measure_font(9).measure(date) + int(count.cget("width")) + px(12) > cover_width:
                 date = date.split(" ")[0]
             label(info, date, 9, fg=colors.muted).pack(side="left")
-            count.pack(side="left", padx=px(8))
+            count.pack(side="right")
         self._update_actions()
         self.scroll.restore_pixels(pixels)
 
-    def _open_draw(self, pack: Collection) -> None:
+    def _open_pack(self, pack: Collection) -> None:
+        if self.draw_mode:
+            self._open_draw(pack)
+        else:
+            self._open_collection(pack)
+
+    def _open_draw(self, pack: Collection, section="draw") -> None:
         if self.draw_window is not None or self.modal is not None:
             return
         from draw_window import DrawWindow
-        self.draw_window = DrawWindow(self, pack)
+        self.draw_window = DrawWindow(self, pack, section)
 
     def _fact(self, parent: tk.Widget, name: str, value: str) -> None:
         column = tk.Frame(parent, bg=colors.bg)
@@ -2248,9 +2376,7 @@ class DownloaderApp:
         wrap = max(px(240), content_width - hero_width - gap)
         heading = tk.Frame(info, bg=colors.bg)
         heading.pack(fill="x", pady=(0, px(6)))
-        self._button(heading, "模拟抽卡", lambda: self._open_draw(pack), primary=True,
-                     icon="spark").pack(side="right")
-        label(heading, fit_text(shown.artist, measure_font(10, True), wrap - px(145)),
+        label(heading, fit_text(shown.artist, measure_font(10, True), wrap),
               10, True, fg=colors.accent).pack(side="left")
         label(info, compact_title(shown.title, measure_font(18, True), wrap, max_lines=6),
               18, True, wraplength=wrap + px(8), justify="left",
@@ -2499,7 +2625,11 @@ class DownloaderApp:
     def _update_actions(self) -> None:
         for child in self.action_bar.winfo_children():
             child.destroy()
-        if self.view == "artists":
+        if self.draw_mode and not self.download_thread:
+            self.status_dock.pack_forget()
+        elif not self.status_dock.winfo_manager():
+            self.status_dock.pack(side="bottom", fill="x", before=self.scroll)
+        if self.view == "artists" or self.draw_mode:
             self.action_dock.pack_forget()
             return
         if not self.action_dock.winfo_manager():
@@ -2609,7 +2739,7 @@ class DownloaderApp:
             self.view = "packs"
             self.collection = None
             self._render_packs()
-        elif self.view == "packs":
+        elif self.view in ("packs", "saved"):
             self.view = "artists"
             self.artist = None
             self._render_artists()
@@ -2623,6 +2753,7 @@ class DownloaderApp:
         self.catalog_cancel = threading.Event()
         self.catalog_generation += 1
         self.pack_lists.clear()
+        self.draw_pools.clear()
         if self.view == "artists":
             self._render_artists(keep_pixels=True)
         def work():
@@ -3502,7 +3633,7 @@ class DownloaderApp:
             return
         if self.view == "artists":
             self._render_artists(keep_pixels=True)
-        elif self.view == "packs":
+        elif self.view in ("packs", "saved"):
             self._render_packs(keep_pixels=True)
         else:
             self._render_detail(keep_pixels=True)

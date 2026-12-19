@@ -16,6 +16,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.silverbullet522.diica.data.Api
 import io.github.silverbullet522.diica.download.Downloader
+import io.github.silverbullet522.diica.ui.DrawStore
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -34,6 +35,7 @@ object AppGraph {
             .build()
     }
     val api: Api by lazy { Api(http) }
+    internal val drawStore by lazy { DrawStore(app) }
     val downloader: Downloader by lazy { Downloader(http, api) }
 
     private val prefs get() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)

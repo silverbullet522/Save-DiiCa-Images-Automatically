@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.silverbullet522.diica"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -53,6 +53,10 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Use the same short cues across the Android, web and desktop builds.
+    sourceSets.getByName("main").assets.directories += rootProject.file("../assets/sounds").absolutePath
+    androidResources.noCompress += "wav"
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

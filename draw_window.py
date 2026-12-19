@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import queue
+import sqlite3
 import threading
 import tkinter as tk
 
 from PIL import Image, ImageOps, ImageTk
 
 from downloader import Cancelled, DownloadError, get_detail, get_preview_bytes
+from draw_archive import DrawArchive
 from draw_pool import DrawPool, NAMES
+from draw_sound import DrawSound
 from draw_stage import DrawStage, INK, LILAC, PALETTES
-from gallery_art import symbol
 from gallery_motion import motion_enabled
 from gallery_ui import (RoundedButton, decode_preview_image, fit_text, label, measure_font,
                         px, round_corners, set_title_bar_colors, ui_font, use_dark_title_bar)
@@ -50,13 +52,18 @@ def _fetch(jobs, results, cancelled):
 
 
 class DrawWindow(tk.Toplevel):
-    def __init__(self, app, pack):
+    def __init__(self, app, pack, section="draw"):
         super().__init__(app.root)
         self.withdraw()
         self.app = app
         self.pack_info = pack
         self.key = (pack.source.name, pack.id)
         self.pool = app.draw_pools.get(self.key)
+        self.target = section
+        self.section = "draw"
+        self.sound = DrawSound()
+        self.saved = app.view == "saved"
+        self.changed = False
         self.phase = "loading"
         self.hits = ()
         self.cursor = 0
@@ -93,6 +100,8 @@ class DrawWindow(tk.Toplevel):
         self._image("cover", None, (pack.preview_uri,))
         if self.pool is not None:
             self._ready()
+        elif self.saved:
+            self._stored_pool()
         else:
             state = app.detail_states.get(pack.id)
             if state and state.complete and state.header and state.header.collection.source == pack.source:
@@ -104,25 +113,76 @@ class DrawWindow(tk.Toplevel):
     def _build(self):
         top = tk.Frame(self, bg=BASE)
         top.pack(side="top", fill="x", padx=px(22), pady=px(14))
-        self.spark = ImageTk.PhotoImage(symbol("spark", px(24), "#ffdc84"))
-        label(top, image=self.spark).pack(side="left", padx=(0, px(8)))
-        label(top, "星光抽卡", 15, True, fg=INK).pack(side="left")
+        self.tabs = {}
+        for key, title, icon in (("draw", "星光抽卡", "spark"), ("album", "抽卡图鉴", "grid"),
+                                 ("history", "抽卡记录", "list")):
+            btn = RoundedButton(top, title, lambda k=key: self.select(k), icon=icon,
+                                variant="gold" if key == "draw" else "night", small=True)
+            btn.pack(side="left", padx=(0, px(7)))
+            self.tabs[key] = btn
+            if key != "draw":
+                btn.configure(state="disabled")
         RoundedButton(top, "关闭  ×", self.close, variant="night", small=True).pack(side="right")
-        label(top, "  /  " + self.pack_info.artist, 10, fg=LILAC).pack(side="left")
+        self.audio = RoundedButton(top, "", self._toggle_sound, variant="night", small=True)
+        self.audio.pack(side="right", padx=px(8))
+        self._sound_label()
+        title = label(top, "", 10, fg=LILAC, width=1)
+        title.pack(fill="x", expand=True, padx=px(8))
+        title.bind("<Configure>", lambda e: title.configure(
+            text=fit_text(self.pack_info.title, measure_font(10), e.width)))
 
-        bottom = tk.Frame(self, bg=BASE)
-        bottom.pack(side="bottom", fill="x", padx=px(23), pady=px(14))
+        self.footer = bottom = tk.Frame(self, bg=BASE)
         self.actions = tk.Frame(bottom, bg=BASE)
         self.actions.pack(side="right")
         self.stats = label(bottom, "正在准备完整卡池…", 11, True, fg=INK)
         self.stats.pack(anchor="w")
-        label(bottom, "仅本地模拟 · 非官方概率 · 不会获得账号卡片", 9,
+        label(bottom, "本机保存进度 · 非官方概率 · 不会获得账号卡片", 9,
               fg=MUTED).pack(anchor="w", pady=(px(3), 0))
         self.panel = tk.Canvas(self, width=px(252), bg=PANEL, bd=0, highlightthickness=0)
-        self.panel.pack(side="right", fill="y")
         self.panel.bind("<Configure>", self._odds)
         self.scene = DrawStage(self, self.preview, self._settled)
+        self.archive = DrawArchive(self)
+        self._show_draw()
+
+    def _show_draw(self):
+        self.footer.pack(side="bottom", fill="x", padx=px(23), pady=px(14))
+        self.panel.pack(side="right", fill="y")
         self.scene.pack(fill="both", expand=True)
+
+    def select(self, section):
+        if self.phase not in ("ready", "results") or self.section == section or self.app.modal:
+            return
+        self.sound.stop()
+        self.section = section
+        for key, btn in self.tabs.items():
+            btn.configure(variant="gold" if key == section else "night")
+        if section == "draw":
+            self.archive.stop()
+            self.archive.pack_forget()
+            self.hits = self.scene.hits
+            self._show_draw()
+        else:
+            for widget in (self.scene, self.panel, self.footer):
+                widget.pack_forget()
+            self.archive.show(section)
+
+    def _sound_label(self):
+        enabled = self.app.preferences.draw_sound
+        self.audio.configure(text="音效开" if enabled else "已静音", icon="sound" if enabled else "mute")
+
+    def _toggle_sound(self):
+        prefs = self.app.preferences
+        prefs.draw_sound = not prefs.draw_sound
+        self.app._save_preferences()
+        self._sound_label()
+        if prefs.draw_sound:
+            self._play([(0, "r")])
+        else:
+            self.sound.stop()
+
+    def _play(self, cues):
+        if self.app.preferences.draw_sound:
+            self.sound.play(cues)
 
     def _buttons(self, *options):
         for child in self.actions.winfo_children():
@@ -185,11 +245,21 @@ class DrawWindow(tk.Toplevel):
         self._odds()
         self.jobs.put(("pool", self.key, self.pack_info, self.cancelled))
 
+    def _stored_pool(self):
+        try:
+            items = self.app.draw_log.catalog(self.key)
+        except (sqlite3.Error, OSError, TypeError, ValueError):
+            items = []
+        if items:
+            self._build_pool(items)
+        else:
+            self._load()
+
     def _failed(self, reason):
         self.phase = "error"
         self.error = reason
         self.stats.configure(text="卡池暂不可用")
-        self.scene.set_status(fit_text(reason, measure_font(11, True), self.scene.winfo_width()-px(30)))
+        self.scene.set_status(fit_text(reason, measure_font(11, True), max(px(370), self.scene.winfo_width()-px(30))))
         self._buttons(("重新读取", self._load, "night", "refresh"))
         self._odds()
 
@@ -199,31 +269,50 @@ class DrawWindow(tk.Toplevel):
         except ValueError as exc:
             self._failed(str(exc))
             return
-        self.app.draw_pools[self.key] = self.pool
+        if not self.saved:
+            self.app.draw_pools[self.key] = self.pool
         self._ready()
 
     def _ready(self):
+        try:
+            self.pool.restore(self.app.draw_log.counts(self.key))
+        except (sqlite3.Error, OSError):
+            self._failed("本机记录暂时无法读取，请检查存储空间与权限")
+            self._buttons(("重试", self._ready, "night", "refresh"))
+            return
         self.phase = "ready"
-        self.scene.set_status("选择单抽或十连，揭晓你的卡片")
+        self.scene.set_status("本机卡池   ·   选择单抽或十连" if self.saved else "选择单抽或十连，揭晓你的卡片")
         self._odds()
         self._controls()
+        self.select(self.target)
 
     def _controls(self):
-        self.stats.configure(text=f"本次已抽 {self.pool.total} 次     ·     已收集 {len(self.pool.seen)} / {self.pool.size}")
+        for btn in self.tabs.values():
+            btn.configure(state="normal")
+        self.stats.configure(text=f"累计 {self.pool.total} 抽     ·     已收集 {len(self.pool.seen)} / {self.pool.size}")
         self._buttons(("单抽", lambda: self.draw(1), "night", "spark"),
                       ("十连抽", lambda: self.draw(10), "gold", "stack"))
 
     def draw(self, count):
-        if self.phase not in ("ready", "results"):
+        if self.phase not in ("ready", "results") or self.section != "draw":
             return
         # Commit the whole round once. Skipping, resizing, and image retries only change presentation.
+        try:
+            self.hits = self.app.draw_log.draw(self.pack_info, self.pool, count)
+        except (sqlite3.Error, OSError):
+            self.stats.configure(text="本轮未抽取，请检查本地存储后重试")
+            return
+        self.changed = True
         self.phase = "waiting"
+        self.sound.stop()
+        for key in ("album", "history"):
+            self.tabs[key].configure(state="disabled")
         self.round_cancel.set()
         self.round_cancel = threading.Event()
         self.round_no += 1
-        self.hits = self.pool.draw(count)
         self.scene.motion.enabled = motion_enabled()
         self.scene.deal(self.hits)
+        self.scene.complete = len(self.pool.seen) == self.pool.size and any(h.new for h in self.hits)
         self._buttons(("跳过动效", self.skip, "night", None))
         self.stats.configure(text="正在准备卡面…")
         self.pending = {hit.item.id for hit in self.hits}
@@ -250,7 +339,7 @@ class DrawWindow(tk.Toplevel):
         if self.phase == "waiting":
             self.phase = "playing"
             self.stats.configure(text="星光揭晓中…")
-            self.scene.reveal()
+            self.scene.reveal(self._play)
 
     def skip(self):
         if self.phase not in ("waiting", "playing"):
@@ -258,6 +347,8 @@ class DrawWindow(tk.Toplevel):
         if self.wait_job:
             self.after_cancel(self.wait_job)
             self.wait_job = None
+        self.sound.stop()
+        self._play([(0, "complete" if self.scene.complete else self.scene.best.tier)])
         self.scene.skip()
 
     def _settled(self):
@@ -265,11 +356,17 @@ class DrawWindow(tk.Toplevel):
         self._controls()
 
     def preview(self, index):
-        if self.phase == "results" and self.app.modal is None:
+        if (self.phase == "results" or self.section != "draw") and self.app.modal is None:
             self.cursor = index
             self.app._open_card_preview(self.hits[index].item)
 
-    def _image(self, kind, key, urls, large=False):
+    def request_thumbnails(self, serial, rows):
+        stop = threading.Event()
+        for item in {h.item.id: h.item for h in rows if h.item.id in self.pool.seen}.values():
+            self._image("album", (serial, item.id), (item.small_uri, item.medium_uri, item.uri), stop=stop)
+        return stop
+
+    def _image(self, kind, key, urls, large=False, stop=None):
         urls = [url for url in dict.fromkeys(urls) if url]
         if not urls:
             if kind == "item":
@@ -279,9 +376,11 @@ class DrawWindow(tk.Toplevel):
             if url in self.app.image_cache:
                 self._receive(kind, key, self.app.image_cache[url])
                 return
-        self.jobs.put((kind, key, urls, self.round_cancel if kind == "item" else self.cancelled))
+        self.jobs.put((kind, key, urls, stop or (self.round_cancel if kind == "item" else self.cancelled)))
 
     def _receive(self, kind, key, data):
+        if kind == "album" and key[0] != self.archive.serial:
+            return
         if kind == "item":
             if key[0] != self.round_no:
                 return
@@ -295,6 +394,8 @@ class DrawWindow(tk.Toplevel):
         if kind == "cover":
             self.cover = image
             self._odds()
+        elif kind == "album":
+            self.archive.put(key[1], image)
         else:
             self.scene.put(key[1], image)
 
@@ -324,6 +425,8 @@ class DrawWindow(tk.Toplevel):
     def escape(self):
         if self.phase in ("waiting", "playing"):
             self.skip()
+        elif self.section != "draw":
+            self.select("draw")
         else:
             self.close()
 
@@ -331,6 +434,8 @@ class DrawWindow(tk.Toplevel):
         if self.app.modal:
             self.app._close_modal()
         self.cancelled.set()
+        self.archive.stop()
+        self.sound.stop()
         self.round_cancel.set()
         for _ in range(self.workers):
             self.jobs.put(None)
@@ -342,3 +447,5 @@ class DrawWindow(tk.Toplevel):
         self.app.draw_window = None
         self.grab_release()
         self.destroy()
+        if self.changed and not self.app.closed:
+            self.app._render_packs(keep_pixels=True)

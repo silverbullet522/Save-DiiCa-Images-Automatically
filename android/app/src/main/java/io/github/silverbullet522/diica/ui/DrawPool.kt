@@ -11,10 +11,10 @@ import kotlin.random.Random
 internal class DrawPool(items: List<Item>) {
     class Tier(val rarity: RarityStyle, val weight: Int, val cards: List<Item>)
 
-    private val unique = items.associateBy { it.id }
-    val size = unique.size
+    val cards = items.associateBy { it.id }.values.toList()
+    val size = cards.size
     val tiers: List<Tier> = run {
-        val groups = unique.values.groupBy { rarityStyle(it.rarity) ?: RarityStyle.Normal }
+        val groups = cards.groupBy { rarityStyle(it.rarity) ?: RarityStyle.Normal }
         RarityStyle.entries.mapNotNull { rarity ->
             val weight = when (rarity) {
                 RarityStyle.Limited -> 1
@@ -47,24 +47,32 @@ internal class DrawPool(items: List<Item>) {
     }
 }
 
-/** Lives in the activity view model, per pack. Neither selections nor downloads are involved. */
-internal class DrawSession {
-    var total by mutableStateOf(0L)
+/** In-memory view of one pack's committed history. Animation and previews never write to disk. */
+internal class DrawSession(initial: SavedPack? = null) {
+    var counts by mutableStateOf(initial?.counts.orEmpty())
         private set
-    var collected by mutableStateOf(emptySet<String>())
-        private set
+    val total get() = counts.values.sumOf { it.toLong() }
+    val collected get() = counts.keys
     var results by mutableStateOf(emptyList<Item>())
         private set
     var newPositions by mutableStateOf(emptySet<Int>())
         private set
     val added get() = newPositions.size
 
-    fun draw(pool: DrawPool, count: Int) {
-        val cards = pool.draw(count)
-        val updated = collected.toMutableSet()
-        newPositions = cards.indices.filterTo(mutableSetOf()) { updated.add(cards[it].id) }
-        collected = updated
-        total += cards.size
-        results = cards
+    var saving by mutableStateOf(false)
+    var saveFailed by mutableStateOf(false)
+    var cachedPool: DrawPool? = null
+    var pending: List<Item>? = null
+
+    fun restore(summary: SavedPack?) {
+        counts = summary?.counts.orEmpty()
+    }
+
+    fun commit(update: DrawUpdate) {
+        counts = update.summary.counts
+        newPositions = update.newPositions
+        results = update.cards.map { it.item }
+        pending = null
+        saveFailed = false
     }
 }

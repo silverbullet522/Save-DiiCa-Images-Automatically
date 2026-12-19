@@ -32,8 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +61,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -74,45 +71,26 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.silverbullet522.diica.R
 import io.github.silverbullet522.diica.data.Collection
+import io.github.silverbullet522.diica.data.Item
+import kotlinx.coroutines.CancellationException
 import kotlin.random.Random
 
-private val Gold = Color(0xFFFFDA8B)
-private val Glass = Color(0xBF221F40)
-private val Frost = Color(0x35E9DEFF)
-private val PanelShape = RoundedCornerShape(20.dp)
+internal val Gold = Color(0xFFFFDA8B)
+internal val Glass = Color(0xBF221F40)
+internal val Frost = Color(0x35E9DEFF)
+internal val PanelShape = RoundedCornerShape(20.dp)
 
-/** The pack list keeps its usual open action and selection checkbox. */
 @Composable
-internal fun DrawEntry(onDraw: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun DrawEntry(onDraw: () -> Unit, modifier: Modifier = Modifier) {
     val source = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(if (compact) 13.dp else 16.dp)
-    val dark = LocalGalleryDark.current
-    val wash = if (compact) {
-        if (dark) listOf(Color(0xFF493769), Color(0xFF632F5D))
-        else listOf(Color(0xFFE9DDFF), Color(0xFFFFDEEC))
-    } else listOf(Color(0xFF38237B), Color(0xFF6842D9), Color(0xFFA53985))
-    val ink = if (compact && !dark) Color(0xFF572787) else Color.White
-    Row(modifier.heightIn(min = 48.dp).cardPress(source).clip(shape)
+    Row(modifier.heightIn(min = 48.dp).cardPress(source).clip(RoundedCornerShape(14.dp))
         .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onDraw)
-        .padding(vertical = if (compact) 6.dp else 0.dp)
-        .clip(shape).background(Brush.linearGradient(wash))
-        .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 7.dp else 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        if (!compact) {
-            Box(Modifier.size(width = 52.dp, height = 43.dp), contentAlignment = Alignment.Center) {
-                CardFan(Modifier.width(20.dp))
-            }
-            Spacer(Modifier.weight(1f))
-        }
-        Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(if (compact) 12.dp else 18.dp),
-            tint = if (compact) ink else Gold)
+        .background(Brush.linearGradient(listOf(Color(0xFF38237B), Color(0xFF6842D9), Color(0xFFA53985))))
+        .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(15.dp), tint = Gold)
         Spacer(Modifier.width(5.dp))
-        Text("模拟抽卡", fontWeight = FontWeight.Bold, color = ink, maxLines = 1,
-            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium)
-        if (!compact) {
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.width(52.dp), tint = Color.White)
-        }
+        Text("星光抽卡", fontWeight = FontWeight.Bold, color = Color.White, style = MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -128,126 +106,204 @@ private fun CardFan(modifier: Modifier) {
 }
 
 @Composable
-internal fun DrawScreen(viewModel: GalleryViewModel, artistKey: String, packId: String, onClose: () -> Unit) {
-    val pack = viewModel.pack(artistKey, packId)
+internal fun DrawScreen(
+    viewModel: GalleryViewModel, artistKey: String, packId: String, initialTab: DrawTab, onClose: () -> Unit,
+) {
+    val ledger = remember(artistKey, packId) { DrawKey(artistKey.substringBefore(':'), packId) }
+    val remote = viewModel.pack(artistKey, packId)
+    val saved = viewModel.savedDraws[ledger]
+    val artist = viewModel.artist(artistKey) ?: saved?.artist
+    val pack = remote ?: saved?.pack
     val artistPacks = viewModel.packList(artistKey)
-    val detail = viewModel.detailState(packId)
-    val session = viewModel.drawSession(packId)
-    var pool by remember(pack) { mutableStateOf<DrawPool?>(null) }
+    val detail = viewModel.drawDetail(ledger)
+    val session = viewModel.drawSession(ledger)
+    var pool by remember(ledger) { mutableStateOf<DrawPool?>(session.cachedPool) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(viewModel.artists, artistPacks, pack == null) {
-        if (pack == null) viewModel.requestPacks(artistKey)
+    var cacheFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel.artists, artistPacks, remote == null) {
+        if (remote == null) viewModel.requestPacks(artistKey)
     }
-    LaunchedEffect(pack, retry) {
-        if (pack != null) pool = viewModel.prepareDraw(pack)
+    // A completed earlier pool is immediately useful in airplane mode. Replace it only
+    // after the entire live catalogue has arrived, independent of any gallery filters.
+    LaunchedEffect(ledger, remote, viewModel.readingDraws, retry) {
+        if (viewModel.readingDraws) return@LaunchedEffect
+        cacheFailed = false
+        if (pool == null && saved != null) {
+            try {
+                pool = viewModel.savedPool(ledger)
+                cacheFailed = pool == null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                cacheFailed = true
+            }
+        }
+        if (remote != null) viewModel.prepareDraw(remote)?.let { pool = it }
     }
 
     val motion = LocalGalleryMotion.current
+    val prefs = LocalGalleryPreferences.current
+    val audio = rememberDrawAudio()
+    var tab by rememberSaveable { mutableStateOf(initialTab) }
     var batch by rememberSaveable { mutableLongStateOf(0L) }
+    var awaiting by rememberSaveable { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
-    var preview by rememberSaveable { mutableIntStateOf(-1) }
+    var preview by remember { mutableIntStateOf(-1) }
+    var previewCards by remember { mutableStateOf(emptyList<Item>()) }
+    val current = pool
+    val shown = detail.header?.collection ?: pack
     val hasResult = batch > 0 && batch == session.total && session.results.isNotEmpty()
+    val completed = session.added > 0 && current != null && current.cards.all { it.id in session.collected }
     val reveal = remember(batch) { Animatable(if (playing) 0f else 1f) }
     val progress = remember(reveal, playing, motion) { { if (playing && motion) reveal.value else 1f } }
-    LaunchedEffect(batch, motion, playing) {
-        if (playing) {
-            if (motion) reveal.animateTo(1f, tween(if (session.results.size == 1) 1800 else 3100, easing = LinearEasing))
-            playing = false
+
+    LaunchedEffect(awaiting, session.total, session.saving) {
+        if (awaiting > 0 && session.total == awaiting && session.results.isNotEmpty()) {
+            awaiting = 0
+            batch = session.total
+            playing = tab == DrawTab.Pool
+        } else if (!session.saving) {
+            // After process recreation the ledger is authoritative. Never replay a pending pull.
+            awaiting = 0
         }
     }
+    LaunchedEffect(batch, motion, playing) {
+        if (!playing) return@LaunchedEffect
+        val cards = session.results
+        if (motion) {
+            if (prefs.soundOn) audio.play("deal")
+            var heard = 0
+            reveal.animateTo(1f, tween(if (cards.size == 1) 1800 else 3100, easing = LinearEasing)) {
+                val visible = revealedCount(cards, value)
+                if (visible > heard && prefs.soundOn) audio.play(soundName(cards[visible - 1]))
+                heard = visible
+            }
+        } else if (!completed && prefs.soundOn) {
+            val best = cards.minBy { (rarityStyle(it.rarity) ?: RarityStyle.Normal).ordinal }
+            audio.play(soundName(best))
+        }
+        if (completed && prefs.soundOn) audio.play("complete")
+        playing = false
+    }
+
+    fun skip() {
+        if (playing && completed && prefs.soundOn) audio.play("complete")
+        playing = false
+    }
+
     fun back() {
         when {
             preview >= 0 -> preview = -1
-            playing -> playing = false
-            hasResult -> batch = 0
+            playing -> skip()
+            tab != DrawTab.Pool && tab != initialTab -> tab = DrawTab.Pool
+            tab == DrawTab.Pool && hasResult -> batch = 0
             else -> onClose()
         }
     }
-    BackHandler(enabled = hasResult) { back() }
-    LightSystemBars()
-    if (hasResult && preview in session.results.indices) {
-        PreviewScreen(viewModel, artistKey, packId, session.results[preview].id,
-            drawn = session.results, drawIndex = preview, onBack = { preview = -1 })
-        return
+    fun openPreview(cards: List<Item>, index: Int) {
+        previewCards = cards
+        preview = index
     }
-    val current = pool
-    val shown = detail.header?.collection ?: pack
+    fun draw(count: Int) {
+        if (session.saving || (awaiting != 0L && !session.saveFailed) ||
+            current == null || artist == null || shown == null) return
+        awaiting = session.total + count
+        viewModel.saveDraw(artist, shown.copy(previewUri = shown.previewUri ?: detail.header?.coverUri), current, count)
+    }
+
+    BackHandler(enabled = preview >= 0 || hasResult || tab != initialTab) { back() }
+    LightSystemBars()
     val error = when {
-        pack != null -> detail.error
+        detail.error != null -> detail.error
+        cacheFailed -> "本地卡池暂不可用"
+        remote != null -> null
         artistPacks.error != null -> artistPacks.error
-        viewModel.catalogLoading || artistPacks.loading -> null
-        viewModel.artist(artistKey) == null || artistPacks.packs != null -> "找不到这个卡包"
+        viewModel.catalogLoading || artistPacks.loading || viewModel.readingDraws -> null
+        artist == null || artistPacks.packs != null -> "找不到这个卡包"
         else -> null
     }
     val celebration = if (playing && hasResult && motion) Modifier.celebrateDraw(session.results, progress) else Modifier
-    Column(Modifier.fillMaxSize().starStage().then(celebration).safeDrawingPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().starStage().then(celebration).safeDrawingPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = 5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(17.dp), tint = Gold)
-                Text("星光抽卡", Modifier.padding(horizontal = 9.dp).semantics { heading() },
-                    color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(17.dp), tint = Gold)
-            }
-            if (hasResult) IconButton(onClick = onClose) { Icon(Icons.Default.Close, "关闭抽卡", tint = Color.White) }
-            else Spacer(Modifier.width(48.dp))
-        }
-
-        val footer: @Composable () -> Unit = {
-            if (current != null && current.size > 0 && shown != null) {
-                DrawActions(hasResult, playing, onSkip = { playing = false }) { count ->
-                    if (!playing) {
-                        preview = -1
-                        session.draw(current, count)
-                        batch = session.total
-                        playing = motion
+                IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+                DrawTabs(tab, Modifier.weight(1f)) { target ->
+                    if (target != tab) {
+                        playing = false
+                        tab = target
                     }
                 }
+                DrawSoundToggle(tint = Gold)
             }
-            Text("仅本地模拟，非官方概率，不获得实体或账号卡片",
-                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 9.dp),
-                color = Palette.NightText, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
-        }
-        if (current == null || current.size == 0 || shown == null) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val empty = current != null && current.size == 0
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Image(painterResource(R.drawable.draw_sealed), null, Modifier.width(92.dp).aspectRatio(CARD_RATIO))
-                    Text(shown?.title ?: "准备卡池", textAlign = TextAlign.Center, color = Color.White,
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (error != null || empty) {
-                        Text(if (empty) "此卡包暂无可抽取的卡片" else "卡池读取失败 · $error",
-                            textAlign = TextAlign.Center, color = Palette.NightText)
-                        TextButton(onClick = {
+            val footer: @Composable () -> Unit = {
+                if (current != null && current.size > 0 && shown != null) {
+                    when {
+                        session.saving || (awaiting != 0L && !session.saveFailed) ->
+                            CircularProgressIndicator(Modifier.padding(16.dp).size(24.dp), color = Gold)
+                        session.saveFailed -> {
+                            Text("未能保存，本次未计入进度。请检查可用空间。", color = Palette.NightText,
+                                textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { session.pending?.let { draw(it.size) } }) { Text("重试保存", color = Gold) }
+                        }
+                        else -> DrawActions(hasResult, playing, onSkip = ::skip, onDraw = ::draw)
+                    }
+                }
+                Text("仅本地模拟，非官方概率，不获得实体或账号卡片",
+                    Modifier.padding(start = 12.dp, end = 12.dp, bottom = 9.dp),
+                    color = Palette.NightText, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
+            }
+            if (current != null && (remote == null || detail.error != null)) {
+                Text("正在使用已保存的卡池", Modifier.padding(top = 6.dp), color = Palette.NightText,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            when {
+                viewModel.drawReadError -> ArchiveNotice("无法读取抽卡存档，已暂停写入", viewModel::reloadDraws)
+                viewModel.readingDraws -> ArchiveNotice("正在读取本地进度…")
+                tab == DrawTab.History && shown != null -> DrawHistory(shown, current, session, viewModel, ::openPreview)
+                current == null || current.size == 0 || shown == null -> {
+                    val empty = current != null && current.size == 0
+                    when {
+                        empty -> ArchiveNotice("此卡包暂无可抽取的卡片")
+                        error != null -> ArchiveNotice("卡池读取失败 · $error") {
                             when {
-                                empty -> onClose()
-                                pack != null -> retry++
+                                remote != null -> retry++
                                 viewModel.artist(artistKey) == null || artistPacks.packs != null -> viewModel.refreshCatalog()
                                 else -> viewModel.requestPacks(artistKey)
                             }
-                        }) { Text(if (empty) "返回" else "重试", color = Gold) }
-                    } else {
-                        CircularProgressIndicator(Modifier.size(24.dp), color = Gold)
-                        Text("正在整理完整卡池 · 已读取 ${detail.items.size} 张", color = Palette.NightText)
+                        }
+                        else -> ArchiveNotice("正在整理完整卡池 · 已读取 ${detail.items.size} 张")
                     }
                 }
+                tab == DrawTab.Album -> DrawAlbum(shown, current, session, ::openPreview)
+                else -> key(batch) {
+                    DrawStage(shown, shown.previewUri ?: detail.header?.coverUri, current, session, hasResult, playing,
+                        progress, onOpen = { openPreview(session.results, it) }, onOdds = { batch = 0L }, footer)
+                }
             }
-            footer()
-        } else {
-            key(batch) {
-                DrawStage(shown, pack?.previewUri ?: detail.header?.coverUri, current, session, hasResult, playing,
-                    progress, onOpen = { preview = it }, onOdds = { batch = 0L }, footer)
-            }
+        }
+        if (preview in previewCards.indices) {
+            PreviewScreen(viewModel, artistKey, packId, previewCards[preview].id,
+                drawn = previewCards, drawIndex = preview, onBack = { preview = -1 })
+        }
+    }
+}
+
+@Composable
+private fun ArchiveNotice(text: String, onRetry: (() -> Unit)? = null) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Image(painterResource(R.drawable.draw_sealed), null, Modifier.width(92.dp).aspectRatio(CARD_RATIO))
+            Text(text, textAlign = TextAlign.Center, color = Palette.NightText)
+            if (onRetry != null) TextButton(onClick = onRetry) { Text("重试", color = Gold) }
         }
     }
 }
 
 /** Starlight stays static between pulls. The gradients and star field are reused until resize. */
-private fun Modifier.starStage() = drawWithCache {
+internal fun Modifier.starStage(ticket: Boolean = false) = drawWithCache {
     val backdrop = Brush.verticalGradient(listOf(Color(0xFF1A1335), Color(0xFF31205C), Palette.Night))
     val light = Brush.radialGradient(listOf(Color(0x806E51D9), Color.Transparent),
         center = Offset(size.width * 0.3f, size.height * 0.4f), radius = size.maxDimension * 0.6f)
@@ -260,6 +316,8 @@ private fun Modifier.starStage() = drawWithCache {
         drawRect(light)
         drawRect(pink)
         stars.forEachIndexed { index, at ->
+            if (ticket && at.x < size.width * 0.51f && at.y in size.height * 0.13f..size.height * 0.85f)
+                return@forEachIndexed
             val r = if (index % 11 == 0) 1.4.dp.toPx() else 0.74.dp.toPx()
             drawCircle(if (index % 7 == 0) Gold else Palette.Lavender, r, at, alpha = 0.48f)
             if (index % 11 == 0) {
@@ -348,7 +406,7 @@ private fun PoolInfo(pack: Collection, cover: String?, pool: DrawPool, session: 
             hero(Modifier.padding(6.dp).fillMaxWidth())
             title(Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp))
         }
-        DrawStats(session, pool.size, Modifier.padding(start = 14.dp, end = 14.dp,
+        DrawStats(session, pool, Modifier.padding(start = 14.dp, end = 14.dp,
             top = if (compact) 1.dp else 10.dp, bottom = 13.dp))
     }
 }
@@ -387,8 +445,9 @@ private fun Odds(pool: DrawPool) {
 }
 
 @Composable
-private fun DrawStats(session: DrawSession, size: Int, modifier: Modifier = Modifier, playing: Boolean = false) {
-    val count = if (playing) session.collected.size - session.added else session.collected.size
+private fun DrawStats(session: DrawSession, pool: DrawPool, modifier: Modifier = Modifier, playing: Boolean = false) {
+    val size = pool.size
+    val count = (pool.cards.count { it.id in session.collected } - if (playing) session.added else 0).coerceAtLeast(0)
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp)) {
         Text("累计 ${session.total} 抽", color = Palette.NightText, style = MaterialTheme.typography.labelLarge)
@@ -437,7 +496,7 @@ private fun DrawButton(label: String, primary: Boolean, modifier: Modifier, onCl
 private fun ResultTitle(session: DrawSession, pool: DrawPool, playing: Boolean, progress: () -> Float) {
     val single = session.results.size == 1
     val shown by remember(progress) {
-        derivedStateOf { session.results.indices.count { progress() >= revealStart(it, single) + revealDuration(single) / 2 } }
+        derivedStateOf { revealedCount(session.results, progress()) }
     }
     Text(when {
         playing -> "星光汇聚中…"
@@ -448,7 +507,7 @@ private fun ResultTitle(session: DrawSession, pool: DrawPool, playing: Boolean, 
         style = MaterialTheme.typography.titleLarge)
     Text(when {
         playing -> if (shown == 0) "准备揭晓" else "已揭晓  $shown / ${session.results.size}"
-        session.collected.size == pool.size -> "全套集齐  ✦  ${pool.size} / ${pool.size}"
+        pool.cards.all { it.id in session.collected } -> "全套集齐  ✦  ${pool.size} / ${pool.size}"
         session.added > 0 -> "本轮新收集 ${session.added} 张"
         single -> "这张卡片已收集"
         else -> "这些卡片已收集"
@@ -491,7 +550,7 @@ private fun DrawGrid(
 @Composable
 private fun DrawMeta(session: DrawSession, pool: DrawPool, playing: Boolean, onOdds: () -> Unit) {
     Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
-        DrawStats(session, pool.size, playing = playing)
+        DrawStats(session, pool, playing = playing)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (playing) "跳过动画不会改变抽卡结果" else "轻点卡片查看大图",
                 Modifier.weight(1f), color = Palette.NightText, style = MaterialTheme.typography.bodySmall)

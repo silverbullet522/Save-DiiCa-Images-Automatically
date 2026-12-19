@@ -71,6 +71,7 @@ class DrawStage(tk.Canvas):
         self.status = "正在读取卡池…"
         self.size = (0, 0)
         self.progress = 1.
+        self.complete = False
         self.cache = {}
         self.resize = None
         self.bind("<Configure>", self._layout)
@@ -135,12 +136,30 @@ class DrawStage(tk.Canvas):
         self.cache.clear()
         self.progress = 0.
 
-    def reveal(self):
+    def reveal(self, play):
         grade = GRADES.index(self.best.tier)
         duration = (1140 if len(self.hits) == 1 else 2100) + grade * 175
         if grade >= 3:
             duration += (grade - 2) * 460
+        # Align the chimes with each midpoint of the flips in redraw().
+        cues = [(0, "deal")]
+        split = self._spotlight_share()
+        if split:
+            cues.append((round(duration * split * .38), self.best.tier))
+        for index, hit in enumerate(self.hits):
+            t = .3325 + index * .052 if len(self.hits) > 1 else .425
+            if split:
+                t = split + (1 - split) * t
+            cues.append((round(duration * t), hit.tier))
+        if self.complete:
+            cues.append((duration, "complete"))
+        play(cues)
         self.motion.play("reveal", duration, self._step)
+
+    def _spotlight_share(self):
+        if len(self.hits) == 1:
+            return 0.
+        return {"ur": .38, "limited": .44}.get(self.best.tier, 0.)
 
     def _step(self, progress):
         self.progress = progress
@@ -313,7 +332,7 @@ class DrawStage(tk.Canvas):
                 self._spotlight(p, grade)
                 return
             # After the solo, deal the original batch in its original random order.
-            split = .38 if grade == 3 else .44
+            split = self._spotlight_share()
             if p < split:
                 self._spotlight(p / split, grade)
                 return
@@ -329,6 +348,8 @@ class DrawStage(tk.Canvas):
         if p == 1:
             fresh = sum(hit.new for hit in self.hits)
             heading = ("十连结果" if ten else "单抽结果") + (f"   ·   新卡 {fresh} 张" if fresh else "")
+            if self.complete:
+                heading = "✦    恭喜集齐全套    ✦"
         else:
             heading = "✦    星 光 揭 晓    ✦"
         self._text(cx, px(20), heading, 11, "#f5deff")

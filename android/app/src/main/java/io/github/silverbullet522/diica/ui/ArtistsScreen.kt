@@ -73,31 +73,48 @@ import io.github.silverbullet522.diica.data.artistResults
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (ArtistRecord) -> Unit) {
+fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (ArtistRecord, Boolean) -> Unit) {
     val status by viewModel.download.collectAsState()
-    val gridState = rememberLazyGridState()
+    var drawing by rememberSaveable { mutableStateOf(false) }
+    val galleryState = rememberLazyGridState()
+    val drawState = rememberLazyGridState()
+    val gridState = if (drawing) drawState else galleryState
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     val settings = LocalGalleryPreferences.current
     val compact = settings.compact
     val motion = LocalGalleryMotion.current
-    val artists = viewModel.artists
-    val results = remember(artists, query, settings.favoriteKeys) { artistResults(artists, query, settings.favoriteKeys) }
+    val saved = viewModel.savedDraws
+    val artists = if (drawing) (viewModel.artists + saved.values.map { it.artist }).distinctBy { it.key }
+        else viewModel.artists
+    val played = remember(saved) { saved.values.groupBy { it.artist.key }.mapValues { (_, packs) -> packs.sumOf { it.total } } }
+    val selectedKeys = if (drawing) played.keys else settings.favoriteKeys
+    val results = remember(artists, query, selectedKeys) { artistResults(artists, query, selectedKeys) }
     val visible = if (favoritesOnly) results.favorites else results.all
     val focus = LocalFocusManager.current
     Scaffold(
         topBar = {
-            AppTopBar("DiiCa 图鉴", onBack = null, onSaveLocation = actions.showSaveLocation,
-                onRefresh = viewModel::refreshCatalog, showLogo = true)
+            Column {
+                AppTopBar("DiiCa 图鉴", onBack = null, onSaveLocation = if (drawing) null else actions.showSaveLocation,
+                    onRefresh = viewModel::refreshCatalog, showLogo = true)
+                GalleryModes(drawing) { next ->
+                    if (drawing != next) {
+                        focus.clearFocus()
+                        query = ""
+                        favoritesOnly = false
+                        drawing = next
+                    }
+                }
+            }
         },
         bottomBar = {
             Column(Modifier.navigationBarsPadding()) {
-                DownloadPanel(status, viewModel::cancelDownload, viewModel::dismissDownload)
+                if (!drawing) DownloadPanel(status, viewModel::cancelDownload, viewModel::dismissDownload)
             }
         },
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = viewModel.catalogLoading && artists.isNotEmpty(),
+            isRefreshing = viewModel.catalogLoading && viewModel.artists.isNotEmpty(),
             onRefresh = viewModel::refreshCatalog,
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
         ) {
@@ -110,7 +127,7 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    CollectionTicket(when {
+                    if (drawing) DrawTicket(saved.values) else CollectionTicket(when {
                         artists.isNotEmpty() && query.isNotBlank() -> "找到 ${visible.size} 位艺人"
                         artists.isNotEmpty() -> "共 ${artists.size} 位艺人"
                         viewModel.catalogLoading -> "正在读取艺人…"
@@ -123,16 +140,25 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                             focus.clearFocus()
                             settings.toggleLayout()
                         })
-                        ArtistTabs(favoritesOnly, results.all.size, results.favorites.size) {
+                        ArtistTabs(favoritesOnly, results.all.size, results.favorites.size, drawing) {
                             focus.clearFocus()
                             favoritesOnly = it
                         }
                     }
                 }
+                if (drawing && viewModel.drawReadError) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        NoticeCard("暂时无法读取本地抽卡记录", onRetry = viewModel::reloadDraws)
+                    }
+                }
                 if (viewModel.catalogErrors.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        NoticeCard("部分来源暂时无法读取：" + viewModel.catalogErrors.entries.joinToString("；") { "${it.key}：${it.value}" },
-                            onRetry = viewModel::refreshCatalog)
+                        val local = drawing && saved.isNotEmpty()
+                        NoticeCard(when {
+                            local -> "部分来源连接失败，仍可使用本地保存的卡包。"
+                            drawing -> "暂时无法连接 ${viewModel.catalogErrors.keys.joinToString("、")}，请检查网络。"
+                            else -> "部分来源暂时无法读取：" + viewModel.catalogErrors.entries.joinToString("；") { "${it.key}：${it.value}" }
+                        }, onRetry = viewModel::refreshCatalog, alert = !local)
                     }
                 }
                 if (artists.isEmpty() && !viewModel.catalogLoading && viewModel.catalogErrors.isEmpty()) {
@@ -147,15 +173,17 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                         Column(Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             val emptyFavorites = favoritesOnly && query.isBlank()
-                            Icon(if (favoritesOnly) Icons.Default.FavoriteBorder else Icons.Default.Search, null,
+                            Icon(if (favoritesOnly && !drawing) Icons.Default.FavoriteBorder else Icons.Default.Search, null,
                                 Modifier.size(36.dp), tint = MaterialTheme.colorScheme.tertiary)
                             Spacer(Modifier.height(10.dp))
                             Text(when {
+                                emptyFavorites && drawing -> "还没有抽过卡"
+                                favoritesOnly && drawing -> "已抽卡的艺人中没有匹配项"
                                 emptyFavorites -> "还没有收藏艺人"
                                 favoritesOnly -> "收藏中没有匹配的艺人"
                                 else -> "没有匹配的艺人"
                             }, style = MaterialTheme.typography.titleMedium)
-                            if (emptyFavorites) Text("轻点艺人头像旁的爱心，即可在这里找到他们",
+                            if (emptyFavorites && !drawing) Text("轻点艺人头像旁的爱心，即可在这里找到他们",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(onClick = { query = ""; favoritesOnly = false; focus.clearFocus() }) {
                                 Text("查看全部艺人")
@@ -165,9 +193,9 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                 }
                 itemsIndexed(visible, key = { _, artist -> artist.key }) { index, artist ->
                     val placement = if (motion) Modifier.animateItem(fadeInSpec = null) else Modifier
-                    ArtistTile(artist, compact, placement.cardEntrance(index, gridState), onClick = {
+                    ArtistTile(artist, compact, placement.cardEntrance(index, gridState), drawing, played[artist.key], onClick = {
                         focus.clearFocus()
-                        onOpen(artist)
+                        onOpen(artist, drawing)
                     })
                 }
             }
@@ -176,7 +204,7 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
 }
 
 @Composable
-private fun ArtistTabs(favoritesOnly: Boolean, all: Int, favorites: Int, onSelect: (Boolean) -> Unit) {
+private fun ArtistTabs(favoritesOnly: Boolean, all: Int, favorites: Int, drawing: Boolean, onSelect: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -188,9 +216,11 @@ private fun ArtistTabs(favoritesOnly: Boolean, all: Int, favorites: Int, onSelec
                 contentAlignment = Alignment.BottomCenter) {
                 Row(Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (favorite) Icon(if (selected) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    if (favorite && drawing) Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(14.dp), tint = tint)
+                    else if (favorite) Icon(if (selected) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         null, Modifier.size(17.dp), tint = tint)
-                    Text(if (favorite) "收藏" else "全部", color = tint, style = MaterialTheme.typography.titleMedium,
+                    Text(if (!favorite) "全部" else if (drawing) "已抽卡" else "收藏",
+                        color = tint, style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     val chip = if (favorite) colors.tertiaryContainer else colors.primaryContainer
                     Text((if (favorite) favorites else all).toString(), color = tint,
@@ -236,9 +266,10 @@ private fun SearchArtists(query: String, onChange: (String) -> Unit, compact: Bo
 }
 
 @Composable
-private fun ArtistTile(artist: ArtistRecord, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ArtistTile(artist: ArtistRecord, compact: Boolean, modifier: Modifier, drawing: Boolean,
+                       played: Long?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val favorite = artist.key in LocalGalleryPreferences.current.favoriteKeys
+    val favorite = if (drawing) played != null else artist.key in LocalGalleryPreferences.current.favoriteKeys
     val outline = if (favorite) colors.tertiary.copy(alpha = 0.48f) else colors.outlineVariant
     val interactions = remember { MutableInteractionSource() }
     Surface(onClick = onClick, modifier = modifier.cardPress(interactions), interactionSource = interactions,
@@ -250,7 +281,7 @@ private fun ArtistTile(artist: ArtistRecord, compact: Boolean, modifier: Modifie
                 ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(54.dp))
                 Text(artist.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold)
-                ArtistFavorite(artist)
+                if (!drawing) ArtistFavorite(artist) else if (played != null) TypeChip("$played 抽")
             }
         } else {
             Box {
@@ -261,7 +292,10 @@ private fun ArtistTile(artist: ArtistRecord, compact: Boolean, modifier: Modifie
                     Text(artist.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
-                ArtistFavorite(artist, Modifier.align(Alignment.TopEnd), corner = true)
+                if (!drawing) ArtistFavorite(artist, Modifier.align(Alignment.TopEnd), corner = true)
+                else if (played != null) Icon(painterResource(R.drawable.ic_glint), "已抽 $played 次",
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(25.dp)
+                        .background(colors.tertiaryContainer, CircleShape).padding(5.dp), tint = colors.tertiary)
             }
         }
     }

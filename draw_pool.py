@@ -35,12 +35,13 @@ class Hit:
 
 
 class DrawPool:
-    """One in-memory session per source and pack. Drawing never mutates the catalog."""
+    """The active catalog and its latest local collection snapshot."""
 
     def __init__(self, items: Iterable[Item]) -> None:
         unique = {item.id: item for item in items if item.id and item.id.strip()}
         if not unique:
             raise ValueError("这个卡包暂无可抽取的公开卡片。")
+        self.items = unique
         groups = {code: [] for code in WEIGHTS}
         self.unknown = 0
         for item in unique.values():
@@ -51,15 +52,36 @@ class DrawPool:
         self.groups = {code: tuple(group) for code, group in groups.items() if group}
         self.weight = sum(WEIGHTS[code] for code in self.groups)
         self.size = len(unique)
-        self.seen: set[str] = set()
-        self.total = 0
+        self.restore({})
+
+    def restore(self, counts: dict[str, int]) -> None:
+        self.counts = counts
+        self.seen = self.items.keys() & counts.keys()
+        self.total = sum(counts.values())
 
     def percentage(self, tier: str) -> float:
         return 100 * WEIGHTS[tier] / self.weight if tier in self.groups else 0.
 
+    def album(self, selection: str = "all") -> tuple[Hit, ...]:
+        """Keep the pack's order when switching between unlocked and missing cards."""
+        return tuple(Hit(item, ALIASES.get(rarity_key(item.rarity), "n"), False)
+                     for key, item in self.items.items()
+                     if selection == "all" or (key in self.seen) == (selection == "owned"))
+
     def draw(self, count: int, choose=randbelow) -> tuple[Hit, ...]:
+        hits = self.roll(count, self.seen, choose)
+        for hit in hits:
+            key = hit.item.id
+            self.counts[key] = self.counts.get(key, 0) + 1
+            self.seen.add(key)
+        self.total += count
+        return hits
+
+    def roll(self, count, collected, choose=randbelow) -> tuple[Hit, ...]:
+        """Preview a full batch without modifying progress until the save succeeds."""
         if count not in (1, 10):
             raise ValueError("只能单抽或十连。")
+        seen = set(collected)
         hits = []
         for _ in range(count):
             ticket = choose(self.weight)
@@ -67,8 +89,7 @@ class DrawPool:
                 ticket -= WEIGHTS[tier]
                 if ticket < 0:
                     item = group[choose(len(group))]
-                    hits.append(Hit(item, tier, item.id not in self.seen))
-                    self.seen.add(item.id)
-                    self.total += 1
+                    hits.append(Hit(item, tier, item.id not in seen))
+                    seen.add(item.id)
                     break
         return tuple(hits)

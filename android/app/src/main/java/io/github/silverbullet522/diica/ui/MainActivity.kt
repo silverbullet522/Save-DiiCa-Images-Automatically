@@ -98,8 +98,8 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
     }
 
     val motion = LocalGalleryMotion.current
-    fun openDraw(artist: String, pack: String) {
-        navController.navigate("draw/${Uri.encode(artist)}/${Uri.encode(pack)}") { launchSingleTop = true }
+    fun openDraw(artist: String, pack: String, tab: DrawTab) {
+        navController.navigate("draw/${Uri.encode(artist)}/${Uri.encode(pack)}/${tab.name}") { launchSingleTop = true }
     }
     NavHost(navController, startDestination = "artists",
         enterTransition = {
@@ -112,27 +112,35 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
         },
     ) {
         composable("artists") {
-            ArtistsScreen(viewModel, actions, onOpen = { navController.navigate("packs/${Uri.encode(it.key)}") })
+            ArtistsScreen(viewModel, actions) { artist, drawing ->
+                val route = if (drawing) "drawPacks" else "packs"
+                navController.navigate("$route/${Uri.encode(artist.key)}")
+            }
         }
         composable("packs/{key}") { entry ->
             val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
             PacksScreen(viewModel, actions, key, onBack = { navController.popBackStack() },
-                onDraw = { openDraw(key, it.id) },
                 onOpen = { navController.navigate("detail/${Uri.encode(key)}/${Uri.encode(it.id)}") })
+        }
+        composable("drawPacks/{key}") { entry ->
+            val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
+            PacksScreen(viewModel, actions, key, onBack = { navController.popBackStack() },
+                onAlbum = { openDraw(key, it.id, DrawTab.Album) },
+                onOpen = { openDraw(key, it.id, DrawTab.Pool) })
         }
         composable("detail/{key}/{id}") { entry ->
             val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
             val id = Uri.decode(entry.arguments?.getString("id").orEmpty())
             DetailScreen(viewModel, actions, key, id, onBack = { navController.popBackStack() },
-                onDraw = { openDraw(key, id) },
                 onPreview = {
                     navController.navigate("preview/${Uri.encode(key)}/${Uri.encode(id)}/${Uri.encode(it.id)}")
                 })
         }
-        composable("draw/{key}/{id}") { entry ->
+        composable("draw/{key}/{id}/{tab}") { entry ->
             DrawScreen(viewModel,
                 artistKey = Uri.decode(entry.arguments?.getString("key").orEmpty()),
                 packId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                initialTab = DrawTab.entries.firstOrNull { it.name == entry.arguments?.getString("tab") } ?: DrawTab.Pool,
                 onClose = { if (navController.currentBackStackEntry == entry) navController.popBackStack() })
         }
         composable("preview/{key}/{id}/{item}",

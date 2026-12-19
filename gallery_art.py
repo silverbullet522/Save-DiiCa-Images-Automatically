@@ -147,6 +147,14 @@ def symbol(name: str, size: int, color: str) -> Image.Image:
     elif name == "back":
         line((11, 4), (3, 12), (11, 20))
         line((3, 12), (21, 12))
+    elif name in ("sound", "mute"):
+        draw.polygon([(7, 34), (23, 34), (47, 14), (47, 82), (23, 62), (7, 62)], fill=color)
+        if name == "sound":
+            draw.arc((23, 19, 84, 77), -55, 55, fill=color, width=7)
+            draw.arc((36, 33, 66, 63), -60, 60, fill=color, width=7)
+        else:
+            line((15, 9), (21, 15))
+            line((15, 15), (21, 9))
     elif name == "spark":
         draw.polygon([(48, 0), (59, 36), (94, 48), (59, 60),
                       (48, 96), (37, 60), (2, 48), (37, 36)], fill=color)

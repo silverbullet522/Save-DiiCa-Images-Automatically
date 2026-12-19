@@ -77,6 +77,12 @@ python -m http.server 8765 -d web   # 打开 http://localhost:8765/
 
 ## 模拟抽卡
 
+看图和抽卡从首页独立进入。网页保留原看图链接，抽卡路径以 `#/draw` 开头，卡包路径后加 `/album` 或 `/history` 可直达图鉴或记录。
+
+每次抽取先在一个事务中保存整轮结果和卡池信息，成功后才揭晓。用来源与卡包 ID 隔离进度，按卡片 ID 统计副本。Windows 的 `draw_log.py` 用 SQLite 保存抽取顺序和当时的卡名、稀有度，`draw_archive.py` 负责图鉴和历史。网页的 `web/js/draw-book.js` 使用 IndexedDB，安卓的 `DrawStore.kt` 使用应用私有的 SQLite 数据库。验证时覆盖重启、离线查阅、跨包切换和存储失败，确保没有漏记或重复计数。
+
+Windows 和安卓共用 `assets/sounds/` 的七个原创 WAV。运行 `python tools/generate_draw_sounds.py --demo` 可重新合成并在 `build/` 中生成试听文件。网页用 Web Audio 在内存里合成同一套旋律，避免第三方下载器捕获音频请求。修改后检查连续十连、跳过、关闭、静音和重启，确认首次访问、刷新和离线缓存均未发起音频文件请求。
+
 三端都用完整卡包按卡片 ID 去重后建池。抽卡前按现有档位计算概率，抽取时先选档、再选卡。修改权重或稀有度映射时，同步检查 Windows 的 `draw_pool.py`、网页的 `web/js/draw.js` 和 `web/js/catalog.js`、安卓的 `DrawPool.kt` 和 `DetailScreen.kt`。公开图鉴只提供卡片稀有度，模拟权重由本项目定义。
 
 Windows 用 `draw_window.py` 和 `draw_stage.py` 展示抽卡，`draw_art.py` 绘制卡背和舞台。网页的 `web/js/views/draw.js` 与安卓的 `DrawScreen.kt`、`DrawCard.kt` 使用预先导出的 WebP 卡背。动效开始前先确定整轮结果。测试时用超过一页的卡包，检查筛选后卡池完整、重复卡只在首次出现处标 NEW、跳过动效不重复计数、预览保留十连顺序。

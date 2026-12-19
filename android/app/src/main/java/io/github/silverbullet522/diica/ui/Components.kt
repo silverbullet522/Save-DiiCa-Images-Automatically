@@ -221,7 +221,7 @@ fun NoticeCard(message: String, onRetry: (() -> Unit)?, alert: Boolean = true, m
 fun AppTopBar(
     title: String,
     onBack: (() -> Unit)?,
-    onSaveLocation: () -> Unit,
+    onSaveLocation: (() -> Unit)?,
     onRefresh: (() -> Unit)? = null,
     showLogo: Boolean = false,
 ) {
@@ -248,7 +248,8 @@ fun AppTopBar(
             if (onRefresh != null) IconButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新列表")
             }
-            IconButton(onClick = onSaveLocation) {
+            if (onSaveLocation == null) DrawSoundToggle()
+            else IconButton(onClick = onSaveLocation) {
                 Icon(painterResource(R.drawable.ic_gallery_folder), contentDescription = "保存位置",
                     tint = MaterialTheme.colorScheme.primary)
             }

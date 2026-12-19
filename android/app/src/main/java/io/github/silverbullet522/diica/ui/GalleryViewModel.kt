@@ -25,8 +25,10 @@ import io.github.silverbullet522.diica.data.itemMatches
 import io.github.silverbullet522.diica.download.DownloadCenter
 import io.github.silverbullet522.diica.download.DownloadJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Cards of one pack, loaded page by page with the API cursor. */
 class DetailState {
@@ -70,8 +72,7 @@ class DetailState {
         }
     }
 
-    /** Join a page already being fetched by the gallery, then resume at its cursor.
-     * Only the screen that opened the pool owns the extra requests. Closing it cancels them. */
+    /** Resume at the last complete page. Closing the draw screen cancels its extra requests. */
     internal suspend fun prepareDraw(fetch: suspend (String?, MutableSet<String>) -> DetailPage): DrawPool? {
         while (!complete) {
             if (loading) snapshotFlow { loading }.first { !it } else loadNext(fetch)
@@ -101,7 +102,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val notRequested = PackListState()
     private var catalogGeneration = 0
     private val details = HashMap<String, DetailState>()
-    private val draws = HashMap<String, DrawSession>()
+    private val drawStore = AppGraph.drawStore
+    private val draws = HashMap<DrawKey, DrawSession>()
+    private val drawDetails = HashMap<DrawKey, DetailState>()
+    internal var savedDraws by mutableStateOf(emptyMap<DrawKey, SavedPack>())
+        private set
+    internal var readingDraws by mutableStateOf(false)
+        private set
+    internal var drawReadError by mutableStateOf(false)
+        private set
 
     var artists by mutableStateOf<List<ArtistRecord>>(emptyList())
         private set
@@ -120,6 +129,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     init {
+        reloadDraws()
         refreshCatalog()
     }
 
@@ -187,10 +197,61 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    internal fun drawSession(packId: String) = draws.getOrPut(packId) { DrawSession() }
+    internal fun reloadDraws() {
+        if (readingDraws) return
+        readingDraws = true
+        drawReadError = false
+        viewModelScope.launch {
+            try {
+                savedDraws = withContext(Dispatchers.IO) { drawStore.summaries() }
+                draws.forEach { (key, session) -> session.restore(savedDraws[key]) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Preserve an unreadable database and keep new writes disabled until a successful read.
+                drawReadError = true
+            } finally {
+                readingDraws = false
+            }
+        }
+    }
 
-    internal suspend fun prepareDraw(pack: Collection) = detailState(pack.id).prepareDraw { cursor, seen ->
+    internal fun drawSession(key: DrawKey) = draws.getOrPut(key) { DrawSession(savedDraws[key]) }
+    internal fun drawDetail(key: DrawKey) = drawDetails.getOrPut(key) { DetailState() }
+    internal suspend fun savedPool(key: DrawKey) = withContext(Dispatchers.IO) { drawStore.catalog(key) }
+    internal suspend fun drawHistory(key: DrawKey, before: Long) = withContext(Dispatchers.IO) {
+        drawStore.history(key, before)
+    }
+
+    internal suspend fun prepareDraw(pack: Collection) = drawDetail(DrawKey(pack)).prepareDraw { cursor, seen ->
         api.detailPage(pack, cursor, seen, limit = 24)
+    }
+
+    /** Commit before revealing. A failed write can be retried with exactly the same cards. */
+    internal fun saveDraw(artist: ArtistRecord, pack: Collection, pool: DrawPool, count: Int) {
+        val key = DrawKey(pack)
+        val session = drawSession(key)
+        if (readingDraws || drawReadError || session.saving) return
+        val cards = session.pending ?: pool.draw(count)
+        session.pending = cards
+        session.saving = true
+        session.saveFailed = false
+        val time = System.currentTimeMillis()
+        val cache = session.cachedPool !== pool
+        viewModelScope.launch {
+            try {
+                val update = withContext(Dispatchers.IO) { drawStore.save(artist, pack, pool, cards, time, cache) }
+                session.cachedPool = pool
+                savedDraws = savedDraws + (key to update.summary)
+                session.commit(update)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                session.saveFailed = true
+            } finally {
+                session.saving = false
+            }
+        }
     }
 
     fun visibleItems(packId: String): List<Item> {

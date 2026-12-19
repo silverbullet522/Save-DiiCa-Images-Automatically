@@ -33,6 +33,12 @@ export function fill(element, ...children) {
 
 // Custom icons in the same 24px view box. All but the four-point star use round strokes.
 const PATHS = {
+  photo: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 6-6 7 7m-3-3 4-4 4 4M17 7.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
+  album: "M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14M5 9h3m-3 4h3m8-2h3",
+  history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2",
+  sound: "M3 9h4l5-4v14l-5-4H3Zm13-1c2 2 2 6 0 8m3-11c4 4 4 10 0 14",
+  mute: "M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",
+  lock: "M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm2 0V7a4 4 0 0 1 8 0v3m-4 5v2",
   back: "M20 12H4m7-7-7 7 7 7",
   refresh: "M4 10a8 8 0 0 1 13.8-3.4L20 9m0-5v5h-5m5 5a8 8 0 0 1-13.8 3.4L4 15m0 5v-5h5",
   folder: "M3 8V6a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m0 2h18",
@@ -79,7 +85,7 @@ export function iconButton(name, label, onclick, extra = {}) {
 
 export function drawButton(open, title = "") {
   return h("button", { type: "button", class: "draw-launch", "aria-haspopup": "dialog", onclick: open,
-    "aria-label": title ? `模拟抽卡 · ${title}` : null }, icon("star"), "模拟抽卡");
+    "aria-label": title ? `开始抽卡 · ${title}` : null }, icon("star"), "开始抽卡");
 }
 
 /**

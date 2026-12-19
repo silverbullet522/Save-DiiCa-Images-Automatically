@@ -164,7 +164,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
     const request = ++imageRequest;
     const keySelector = `[data-key="${CSS.escape(String(item.id))}"]`;
     const tile = el.ownerDocument.querySelector(resultItems
-      ? `.draw-result${keySelector} .draw-photo img`
+      ? `.draw-result${keySelector} .draw-photo img, .album-card${keySelector} .album-art img:not([data-fallback])`
       : `.card-tile${keySelector} img`);
     const placeholder = back ? item.backMediumUri ?? item.backSmallUri : tile?.currentSrc || item.mediumUri || item.smallUri;
     const original = (back ? item.backUri : item.uri) ?? placeholder;
@@ -240,7 +240,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
   }
 
   // ---- paging --------------------------------------------------------------------------
-  const items = () => resultItems ?? visibleItems(packId);
+  const items = () => resultItems ?? visibleItems(packId, artistKey);
   const index = () => items().findIndex((item) => String(item.id) === String(currentId));
 
   function go(delta) {
@@ -251,9 +251,9 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
       currentId = list[target].id;
       onItem(currentId);
       update();
-    } else if (delta > 0) {
+    } else if (delta > 0 && !resultItems) {
       const collection = findPack(artistKey, packId);
-      const detail = detailState(packId);
+      const detail = detailState(packId, artistKey);
       if (collection && !detail.complete && !detail.loading) requestNextPage(collection);
     }
   }
@@ -400,8 +400,8 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
   function update() {
     const collection = findPack(artistKey, packId);
     const list = packList(artistKey);
-    if (!collection && findArtist(artistKey) && !list.packs && !list.loading && !list.error) requestPacks(artistKey);
-    const detail = detailState(packId);
+    if (!resultItems && !collection && findArtist(artistKey) && !list.packs && !list.loading && !list.error) requestPacks(artistKey);
+    const detail = detailState(packId, artistKey);
     const all = items();
     let position = index();
     // A card further down the pack (opened from a link): keep reading pages until it appears.
@@ -411,7 +411,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
       onItem(currentId);
       position = 0;
     }
-    if (position >= all.length - 2 && collection && !detail.complete && !detail.loading && !detail.error && all.length) {
+    if (!resultItems && position >= all.length - 2 && collection && !detail.complete && !detail.loading && !detail.error && all.length) {
       requestNextPage(collection);
     }
     const item = all[position];
@@ -423,7 +423,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem, resultIt
     flipText.textContent = back ? "查看正面" : "查看背面";
     flip.disabled = !item?.backUri;
     previous.disabled = position <= 0;
-    next.disabled = !item || !(position + 1 < all.length || (!detail.complete && !detail.loading));
+    next.disabled = !item || !(position + 1 < all.length || (!resultItems && !detail.complete && !detail.loading));
     if (item) {
       unavailable.hidden = true;
       badge.hidden = !item.rarity;

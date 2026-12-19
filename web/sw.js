@@ -1,6 +1,6 @@
 // Keeps the app's own files for offline starts. API answers and remote artist images are never cached:
 // the network is always asked first, so updates and new packs show up straight away.
-const CACHE = "diica-__BUILD__";
+const CACHE = "diica-shell-__BUILD__";
 const SHELL = [
   "./",
   "index.html",
@@ -14,13 +14,16 @@ const SHELL = [
   "js/download.js",
   "js/downloader.js",
   "js/draw.js",
+  "js/draw-book.js",
   "js/md5.js",
   "js/motion.js",
   "js/naming.js",
   "js/preferences.js",
+  "js/sound.js",
   "js/state.js",
   "js/storage.js",
   "js/zip.js",
+  "js/views/album.js",
   "js/views/artists.js",
   "js/views/detail.js",
   "js/views/draw.js",
@@ -40,6 +43,7 @@ const SHELL = [
   "icons/maskable-512.png",
   "icons/apple-touch-icon.png",
 ];
+const paths = new Set(SHELL.map((file) => new URL(file, self.location.href).pathname));
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -58,11 +62,12 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (!paths.has(url.pathname)) return;
   event.respondWith((async () => {
     try {
       // Revalidate every file, so an update never mixes old and new modules from the HTTP cache.
       const response = await fetch(new Request(request.url, { cache: "no-cache", credentials: "same-origin" }));
-      if (response.ok && response.type === "basic") {
+      if (response.status === 200 && response.type === "basic") {
         const copy = response.clone();
         caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
       }

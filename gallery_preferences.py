@@ -33,6 +33,7 @@ class Preferences:
     theme: str = "system"
     compact: bool = False
     favorites: set[str] = field(default_factory=set)
+    draw_sound: bool = True
 
     @property
     def dark(self) -> bool:
@@ -52,10 +53,12 @@ class Preferences:
             theme if isinstance(theme, str) and theme in THEMES else "system",
             raw.get("compact") is True,
             {key for key in favorites if isinstance(key, str) and key} if isinstance(favorites, list) else set(),
+            raw.get("draw_sound") is not False,
         )
 
     def save(self, path: Path) -> None:
-        data = dict(theme=self.theme, compact=self.compact, favorites=sorted(self.favorites))
+        data = dict(theme=self.theme, compact=self.compact, favorites=sorted(self.favorites),
+                    draw_sound=self.draw_sound)
         path.parent.mkdir(exist_ok=True, parents=True)
         stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
         temporary = Path(stream.name)

@@ -28,6 +28,8 @@ internal class GalleryPreferences(context: Context) {
         private set
     var compact by mutableStateOf(prefs.getBoolean("compact", false))
         private set
+    var soundOn by mutableStateOf(prefs.getBoolean("draw_sound", true))
+        private set
     var favoriteKeys by mutableStateOf(prefs.getStringSet("favorite_artists", null).orEmpty().toSet())
         private set
 
@@ -39,6 +41,11 @@ internal class GalleryPreferences(context: Context) {
     fun toggleLayout() {
         compact = !compact
         prefs.edit { putBoolean("compact", compact) }
+    }
+
+    fun toggleSound() {
+        soundOn = !soundOn
+        prefs.edit { putBoolean("draw_sound", soundOn) }
     }
 
     fun toggleFavorite(key: String) {

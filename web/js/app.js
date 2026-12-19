@@ -1,11 +1,11 @@
 // Routes, top bar, bottom dock and dialogs. Routes are hash links, so any page can be opened
-// or reloaded directly: #/ · #/a/<artist> · #/a/<artist>/p/<pack> · …/c/<card>
+// or reloaded directly. Gallery links stay unchanged. Draws use #/draw/a/…/p/…[/album|history].
 import { fill, h, icon, iconButton, setChecked } from "./dom.js";
 import {
   cancelDownload, chooseFolder, dismissDownload, restoreFolder, save, setMode, status,
 } from "./download.js";
 import { canPickFolder } from "./storage.js";
-import { preferenceChanged, refreshCatalog, state, subscribe } from "./state.js";
+import { book, loadBook, preferenceChanged, refreshCatalog, state, subscribe } from "./state.js";
 import { artistsView } from "./views/artists.js";
 import { detailView } from "./views/detail.js";
 import { drawView } from "./views/draw.js";
@@ -16,13 +16,21 @@ const enc = encodeURIComponent;
 const dec = (value) => (value == null ? null : decodeURIComponent(value));
 
 function parse(hash) {
+  const play = /^#\/draw(?:\/a\/([^/]+)(?:\/p\/([^/]+)(?:\/(album|history))?)?)?\/?$/.exec(hash);
+  if (play) return { drawMode: true, artistKey: dec(play[1]), packId: dec(play[2]), section: play[3] ?? null };
   const match = /^#\/a\/([^/]+)(?:\/p\/([^/]+)(?:\/c\/([^/]+))?)?\/?$/.exec(hash);
   if (!match) return { artistKey: null, packId: null, itemId: null };
   return { artistKey: dec(match[1]), packId: dec(match[2]), itemId: dec(match[3]) };
 }
 
-const linkTo = ({ artistKey, packId, itemId }) =>
-  !artistKey ? "#/" : `#/a/${enc(artistKey)}${packId ? `/p/${enc(packId)}${itemId ? `/c/${enc(itemId)}` : ""}` : ""}`;
+function linkTo({ artistKey, packId, itemId, drawMode, section }) {
+  const home = drawMode ? "#/draw" : "#";
+  if (!artistKey) return drawMode ? home : "#/";
+  const artist = `${home}/a/${enc(artistKey)}`;
+  if (!packId) return artist;
+  const suffix = drawMode && section ? `/${section}` : itemId ? `/c/${enc(itemId)}` : "";
+  return `${artist}/p/${enc(packId)}${suffix}`;
+}
 
 let depth = history.state?.depth ?? 0;
 history.scrollRestoration = "manual";
@@ -37,16 +45,18 @@ function navigate(route, replace = false) {
   render();
 }
 
-// A transient overlay keeps the underlying pack list or filtered gallery and its scroll position.
-function openDraw(packId, slot = null) {
+// Only the current hand and owned-card preview are transient.
+function openResult(slot) {
   depth += 1;
-  history.pushState({ depth, drawPack: packId, slot }, "", location.href);
+  history.pushState({ depth, slot }, "", location.href);
   render();
 }
 
 function back() {
   const route = parse(location.hash);
   if (depth > 0) history.back();
+  else if (route.drawMode) navigate({ drawMode: true, artistKey: route.packId ? route.artistKey : null,
+    packId: route.section ? route.packId : null }, true);
   else navigate({ artistKey: route.itemId || route.packId ? route.artistKey : null, packId: route.itemId ? route.packId : null }, true);
 }
 
@@ -185,9 +195,10 @@ function viewFor(key, make) {
 
 function render() {
   const route = parse(location.hash);
+  if (route.drawMode && !book.ready && !book.error) loadBook();
   const chain = ["artists"];
-  if (route.artistKey) chain.push(`packs|${route.artistKey}`);
-  if (route.artistKey && route.packId) chain.push(`detail|${route.artistKey}|${route.packId}`);
+  if (route.artistKey) chain.push(`packs|${route.drawMode ? "draw" : "view"}|${route.artistKey}`);
+  if (!route.drawMode && route.artistKey && route.packId) chain.push(`detail|${route.artistKey}|${route.packId}`);
   for (const [key, view] of views) {
     if (!chain.includes(key)) {
       view.destroy?.();
@@ -197,15 +208,18 @@ function render() {
   }
   const key = chain.at(-1);
   const view = viewFor(key, () => {
-    if (key === "artists") return artistsView({ open: (artist) => navigate({ artistKey: artist.key }) });
+    if (key === "artists") return artistsView({
+      switchMode: (drawMode) => navigate({ drawMode }),
+      open: (artist) => navigate({ drawMode: parse(location.hash).drawMode, artistKey: artist.key }),
+    });
     if (key.startsWith("packs|")) {
-      return packsView({ artistKey: route.artistKey, openDraw,
-        openPack: (pack) => navigate({ artistKey: route.artistKey, packId: pack.id }) });
+      return packsView({ artistKey: route.artistKey, drawMode: route.drawMode,
+        openPack: (pack, section) => navigate({ drawMode: route.drawMode, artistKey: route.artistKey,
+          packId: pack.id, section }) });
     }
     return detailView({
       artistKey: route.artistKey,
       packId: route.packId,
-      openDraw,
       openCard: (item) => navigate({ ...route, itemId: item.id }),
     });
   });
@@ -217,13 +231,13 @@ function render() {
     }
     view.el.hidden = false;
     shown = view;
-    view.update();
+    view.update(!!route.drawMode);
     window.scrollTo(0, view.scrollY);
     if (view.trigger && view.el.contains(view.trigger)) view.trigger.focus({ preventScroll: true });
   }
 
-  const { drawPack, slot } = history.state ?? {};
-  const drawKey = route.artistKey && !route.itemId && drawPack ? `${route.artistKey}|${drawPack}` : null;
+  const { slot } = history.state ?? {};
+  const drawKey = route.drawMode && route.packId ? `${route.artistKey}|${route.packId}` : null;
   if (draw && draw.key !== drawKey) {
     draw.destroy();
     draw.el.remove();
@@ -231,12 +245,13 @@ function render() {
   }
   if (drawKey && !draw) {
     drawTrigger = document.activeElement;
-    draw = drawView({ artistKey: route.artistKey, packId: drawPack, close: back,
-      openResult: (id) => openDraw(drawPack, id) });
+    draw = drawView({ artistKey: route.artistKey, packId: route.packId, close: back, openResult,
+      openSection: (section) => navigate({ ...route, section }) });
     draw.key = drawKey;
     document.body.append(draw.el);
     draw.el.querySelector(".draw-close").focus({ preventScroll: true });
   }
+  draw?.setSection(route.section);
   const resultItems = slot && draw?.slots.some((item) => item.id === slot) ? draw.slots : null;
   // A forward entry may reference an old hand after a new draw or a reload. Return to its pool.
   if (draw && slot && !resultItems) {
@@ -253,12 +268,12 @@ function render() {
     previewTrigger = document.activeElement;
     preview = previewView({
       artistKey: route.artistKey,
-      packId: resultItems ? drawPack : route.packId,
+      packId: route.packId,
       itemId: resultItems ? slot : route.itemId,
       resultItems,
       close: back,
       onItem: (itemId) => resultItems
-        ? history.replaceState({ depth, drawPack, slot: itemId }, "", location.href)
+        ? history.replaceState({ depth, slot: itemId }, "", location.href)
         : history.replaceState({ depth }, "", linkTo({ ...parse(location.hash), itemId })),
     });
     preview.key = previewKey;
@@ -286,11 +301,14 @@ function update() {
   logo.hidden = !atRoot;
   refreshButton.hidden = !atRoot;
   refreshButton.disabled = state.catalogLoading;
+  saveButton.hidden = !!route.drawMode;
   storageNotice.hidden = !state.temporaryPreferences;
   title.textContent = atRoot ? "DiiCa 图鉴" : shown?.title() ?? "";
   title.classList.toggle("brand", atRoot);
-  document.title = atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;
-  shown?.update();
+  const drawTitle = { album: "抽卡图鉴", history: "抽卡记录" }[route.section] ?? "星光抽卡";
+  document.title = route.drawMode ? `${drawTitle} - DiiCa`
+    : atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;
+  shown?.update(!!route.drawMode);
   draw?.update();
   preview?.update();
   updateDock(shown);
@@ -365,6 +383,9 @@ if ("serviceWorker" in navigator) {
 
 window.addEventListener("online", () => {
   if (!state.artists.length && !state.catalogLoading) refreshCatalog();
+});
+window.addEventListener("focus", () => {
+  if (parse(location.hash).drawMode) loadBook();
 });
 
 restoreFolder();
