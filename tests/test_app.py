@@ -40,6 +40,7 @@ class PreviewTests(unittest.TestCase):
         app = DownloaderApp.__new__(DownloaderApp)
         app.modal = object()
         app.preview_surface = Mock()
+        app.stage = Mock()
         app._render_preview = Mock()
         original = Image.new("RGB", (3, 5))
         original.putpixel((0, 0), (255, 0, 0))
@@ -48,6 +49,7 @@ class PreviewTests(unittest.TestCase):
         app.preview_fit_mode = False
         app.preview_image_data = b"unchanged"
         app._rotate_preview()
+        app.stage.prepare.assert_called_once_with("rotate")
         self.assertEqual(app.preview_source.size, (5, 3))
         self.assertEqual(app.preview_source.getpixel((4, 0)), (255, 0, 0))
         self.assertTrue(app.preview_fit_mode)
@@ -147,6 +149,7 @@ class PreviewTests(unittest.TestCase):
         app.preview_title = Mock()
         app.preview_item_id = "card"
         app.preview_resize_job = "pending"
+        app.glow_size = (400, 500)
         app.preview_source = Image.new("RGB", (1080, 1700))
         app.preview_fit_mode = True
         app._preview_view = Mock(return_value=(620, 760))
@@ -223,8 +226,11 @@ class CardInfoTests(unittest.TestCase):
         app.modal = Mock()
         app.image_slots = {}
         app.preview_item_id = None
+        app.preview_quality_job = None
+        app.preview_direction = 1
+        app.stage = Mock()
         app.preview_side = "back"
-        for name in ("preview_title", "preview_surface", "preview_meta", "preview_flip_button"):
+        for name in ("preview_title", "preview_surface", "_preview_tags", "preview_flip_button"):
             setattr(app, name, Mock())
         app.image_cache = {"https://example.org/back-m": b"cached back"}
         app._preview_begin = Mock()
@@ -235,9 +241,20 @@ class CardInfoTests(unittest.TestCase):
         # The full-size back loads; the cached medium one shows meanwhile.
         self.assertEqual(app._register_image.call_args.args[3], "https://example.org/back")
         app._preview_begin.assert_called_with(b"cached back")
-        app.preview_meta.configure.assert_called_with(text="スーパーレア · 视频 · 背面")
+        app._preview_tags.assert_called_with(self.cards[1], True)
         app._set_preview_item(self.cards[0])
         self.assertEqual(app._register_image.call_args.args[3], "https://example.org/n1")
+        app.stage.prepare.assert_called_once_with("next", reverse=False)
+
+    @patch("gallery_ui.label")
+    def test_back_preview_shows_rarity_and_media_type(self, label):
+        app = DownloaderApp.__new__(DownloaderApp)
+        app.preview_tags = Mock()
+        app.preview_tags.winfo_children.return_value = []
+        app._chip = Mock()
+        app._preview_tags(self.cards[1], True)
+        self.assertEqual(app._chip.call_args.args[1], "スーパーレア")
+        self.assertEqual(label.call_args.args[1], "视频  ·  背面")
 
 
 class PagingTests(unittest.TestCase):

@@ -1,6 +1,11 @@
 package io.github.silverbullet522.diica.ui
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +70,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -70,13 +78,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import io.github.silverbullet522.diica.R
 import io.github.silverbullet522.diica.data.Item
 import io.github.silverbullet522.diica.data.KIND_LABELS
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.ZoomFocalPoint
@@ -142,6 +153,16 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
     var quarterTurns by rememberSaveable(activePage, showBack) { mutableIntStateOf(0) }
     val zoomStates = remember { mutableStateMapOf<Int, ZoomableState>() }
     val scope = rememberCoroutineScope()
+    val motion = LocalGalleryMotion.current
+    fun step(direction: Int) {
+        scope.launch {
+            val page = pager.currentPage + direction
+            if (page in 0 until pager.pageCount) {
+                if (motion) pager.animateScrollToPage(page, animationSpec = tween(330))
+                else pager.scrollToPage(page)
+            }
+        }
+    }
 
     LightSystemBars()
     // Reaching the end of the loaded cards fetches the next page, as "下一张" does on the desktop.
@@ -158,7 +179,8 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
         else maxOf(state.header?.collection?.itemCount ?: 0, items.size)
     val canNext = pager.currentPage + 1 < items.size
     val tier = rarityStyle(current?.rarity)
-    val accent = if (back) Palette.Pink else tier?.light ?: Palette.Lavender
+    val accent by animateColorAsState(if (back) Palette.Pink else tier?.light ?: Palette.Lavender,
+        if (motion) tween(280) else snap(), label = "Stage light")
 
     // Allocate space for both toolbars, including cutouts, so even a fitted card
     // in landscape is fully visible. Zoom and pan are confined to the stage.
@@ -168,7 +190,7 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             PreviewHeader(current, back, pager.currentPage, total, compact, labelFits, onBack,
                 onFlip = { showBack = !showBack },
-                onRotate = { quarterTurns = (quarterTurns + 1) % 4 })
+                onRotate = { quarterTurns++ })
 
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
                 when {
@@ -178,9 +200,9 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
                             items.getOrNull(page)?.let { item ->
                                 val showReverse = showBack && item.backUri != null
                                 val turns = if (page == activePage) quarterTurns else 0
-                                // A new zoom state starts fitted after every flip or rotation.
-                                key(showReverse, turns) {
-                                    CardImage(item, showReverse, turns) { zoomStates[page] = it }
+                                val modifier = if (motion) Modifier.deckPage(pager, page) else Modifier
+                                PreviewCard(item, showReverse, turns, motion && page == activePage, modifier) {
+                                    zoomStates[page] = it
                                 }
                                 DisposableEffect(page) { onDispose { zoomStates.remove(page) } }
                             }
@@ -208,13 +230,13 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 NightIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一张",
                     enabled = current != null && pager.currentPage > 0, filled = true) {
-                    scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
+                    step(-1)
                 }
                 ZoomBar(zoomStates[pager.currentPage], accent, Modifier.weight(1f, fill = false))
                 NightIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一张",
                     enabled = canNext || (pack != null && !state.complete && !state.loading && state.error == null),
                     filled = true) {
-                    if (canNext) scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                    if (canNext) step(1)
                     else if (pack != null) viewModel.requestNextPage(pack)
                 }
             }
@@ -249,17 +271,29 @@ private fun PreviewHeader(
             Text(item?.title ?: "卡片预览", color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             if (item != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${page + 1} / $total", color = Color.White, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     val tier = rarityStyle(item.rarity)
+                    if (tier != null) {
+                        Spacer(Modifier.width(7.dp))
+                        Row(Modifier.background(tier.light.copy(alpha = 0.15f), CircleShape)
+                            .border(1.dp, tier.light.copy(alpha = 0.38f), CircleShape)
+                            .clearAndSetSemantics { contentDescription = item.rarity.orEmpty() }
+                            .padding(horizontal = 7.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(11.dp), tint = tier.light)
+                            Spacer(Modifier.width(2.dp))
+                            Text(tier.code, color = tier.light, fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
                     val side = if (back) "背面" else null
                     val kind = KIND_LABELS[item.kind]
-                    val meta = listOfNotNull(side, tier?.code ?: item.rarity, kind)
+                    val meta = listOfNotNull(side, item.rarity.takeIf { tier == null }, kind)
                     if (meta.isNotEmpty()) {
-                        Text(meta.joinToString(" · "), Modifier.padding(start = 8.dp).clearAndSetSemantics {
-                            contentDescription = listOfNotNull(side, item.rarity, kind).joinToString("，")
-                        }, color = tier?.light ?: Palette.NightText, style = MaterialTheme.typography.labelMedium,
+                        Text(meta.joinToString(" · "), Modifier.padding(start = 7.dp),
+                            color = Palette.NightText, style = MaterialTheme.typography.labelMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -290,29 +324,98 @@ private fun RetryButton(text: String, onRetry: () -> Unit) {
 }
 
 /** Measure Telephoto in the card's axes so fit, pan limits and gestures use the rotated viewport. */
-private fun Modifier.rotateCard(turns: Int): Modifier = if (turns == 0) this else layout { measurable, constraints ->
+private fun Modifier.rotateCard(turns: Int): Modifier = if (turns % 4 == 0) this else layout { measurable, constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     val child = measurable.measure(if (turns % 2 == 1) Constraints.fixed(height, width) else constraints)
     layout(width, height) {
         child.placeWithLayer(0, 0) {
-            rotationZ = turns * 90f
+            rotationZ = (turns % 4) * 90f
             translationX = (width - child.width) / 2f
             translationY = (height - child.height) / 2f
         }
     }
 }
 
-/** Full-size card (or back), with the grid's cached image shown until it arrives. */
+/** Keep the current face visible until its replacement is decoded. A second tap reverses in place. */
 @Composable
-private fun CardImage(item: Item, back: Boolean, turns: Int, onState: (ZoomableState) -> Unit) {
+private fun PreviewCard(
+    item: Item, back: Boolean, turns: Int, animate: Boolean, modifier: Modifier, onState: (ZoomableState) -> Unit,
+) {
+    val target = if (back) 1f else 0f
+    val phase = remember { Animatable(target) }
+    val flipping by remember(animate, target) { derivedStateOf { animate && phase.value != target } }
+    val facingBack by remember(animate, back) { derivedStateOf { if (animate) phase.value >= 0.5f else back } }
+    var prepared by remember(back) { mutableStateOf(false) }
+    var loading by remember(back) { mutableStateOf(false) }
+    LaunchedEffect(animate, back, prepared) {
+        when {
+            !animate -> phase.snapTo(target)
+            prepared && flipping -> phase.animateTo(target, tween(470))
+            flipping -> { delay(220); loading = true }
+        }
+    }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        for (reverse in listOf(false, true)) {
+            val incoming = reverse == back
+            if (!incoming && !flipping) continue
+            key(reverse) {
+                val visible = reverse == facingBack
+                var previousTurns by remember { mutableIntStateOf(turns) }
+                if (incoming) SideEffect { previousTurns = turns }
+                val orientation = if (incoming) turns else previousTurns
+                val surface = if (visible) Modifier.zIndex(1f) else Modifier.clearAndSetSemantics { }
+                val layer = if (flipping) surface.flipFace(phase, reverse) else surface
+                Box(layer.fillMaxSize()) {
+                    CardImage(item, reverse, orientation, animate, visible, incoming, if (flipping) phase else null,
+                        onPrepared = { prepared = true }, onState = onState)
+                }
+            }
+        }
+        if (loading && !prepared && flipping) LoadingFace(back, Modifier.zIndex(2f).align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun LoadingFace(back: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier.padding(bottom = 6.dp)
+        .background(Palette.Night.copy(alpha = 0.8f), CircleShape)
+        .border(1.dp, Palette.Lavender.copy(alpha = 0.28f), CircleShape)
+        .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(16.dp), color = Palette.Lavender, strokeWidth = 2.dp)
+        Text(if (back) "正在加载背面" else "正在加载正面", color = Palette.NightText,
+            style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** Keep the decoder alive across quarter turns. Only the incoming face may release the flip. */
+@Composable
+private fun CardImage(
+    item: Item, back: Boolean, turns: Int, animate: Boolean, visible: Boolean, incoming: Boolean,
+    phase: Animatable<Float, AnimationVector1D>?, onPrepared: () -> Unit, onState: (ZoomableState) -> Unit,
+) {
     val context = LocalContext.current
     val zoomable = rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))
     val imageState = rememberZoomableImageState(zoomable)
-    LaunchedEffect(zoomable) { onState(zoomable) }
+    val angle = remember { Animatable(turns * 90f) }
+    LaunchedEffect(zoomable, visible) { if (visible) onState(zoomable) }
+    // Gesture input may interrupt a zoom reset. It must never interrupt the rotation itself.
+    LaunchedEffect(turns) {
+        if (angle.value != turns * 90f) zoomable.resetZoom(snap())
+    }
+    LaunchedEffect(turns, animate) {
+        if (angle.value != turns * 90f) {
+            if (animate && turns != 0) angle.animateTo(turns * 90f, tween(345))
+            else angle.snapTo(turns * 90f)
+        }
+    }
     val full = if (back) item.backUri ?: item.backMediumUri else item.uri ?: item.mediumUri
     var attempt by remember(full) { mutableIntStateOf(0) }
     var failed by remember(full, attempt) { mutableStateOf(false) }
+    val available = full == null || failed || imageState.isImageDisplayed
+    LaunchedEffect(incoming, available) { if (incoming && available) onPrepared() }
     val request = remember(full, attempt) {
         val cache = SingletonImageLoader.get(context).memoryCache
         val placeholder = (if (back) listOf(item.backMediumUri, item.backSmallUri) else listOf(item.mediumUri, item.smallUri))
@@ -325,9 +428,11 @@ private fun CardImage(item: Item, back: Boolean, turns: Int, onState: (ZoomableS
             full == null -> Text("暂无图片", color = Palette.NightText)
             failed -> RetryButton("重新加载图片") { attempt++ }
             else -> {
+                val turn = if (animate && turns != 0) Modifier.turnFace(angle, turns, zoomable) else Modifier
+                val reflection = if (phase != null) Modifier.turnReflection(phase, zoomable) else Modifier
                 ZoomableAsyncImage(model = request, contentDescription = item.title, state = imageState,
-                    modifier = Modifier.fillMaxSize().rotateCard(turns))
-                if (!imageState.isImageDisplayed) CircularProgressIndicator(color = Palette.Lavender)
+                    modifier = Modifier.fillMaxSize().then(turn).rotateCard(turns).then(reflection))
+                if (visible && !available && incoming) LoadingFace(back, Modifier.align(Alignment.BottomCenter))
             }
         }
     }

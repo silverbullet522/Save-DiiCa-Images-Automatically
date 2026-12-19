@@ -1,5 +1,11 @@
 package io.github.silverbullet522.diica.ui
 
+import android.animation.ValueAnimator
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -8,7 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -89,7 +98,26 @@ private val DarkColors = darkColorScheme(
 )
 
 internal val LocalGalleryDark = compositionLocalOf { false }
+internal val LocalGalleryMotion = compositionLocalOf { true }
 internal val LocalGalleryPreferences = compositionLocalOf<GalleryPreferences> { error("Missing DiiCaTheme") }
+
+/** Compose scales its own animations. Skip decorative layers altogether when motion is disabled. */
+@Composable
+private fun motionEnabled(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    val key = Settings.Global.ANIMATOR_DURATION_SCALE
+    var enabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                enabled = Settings.Global.getFloat(resolver, key, 1f) > 0f
+            }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(key), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return enabled
+}
 
 @Composable
 fun DiiCaTheme(content: @Composable () -> Unit) {
@@ -106,7 +134,8 @@ fun DiiCaTheme(content: @Composable () -> Unit) {
         }
         onDispose { }
     }
-    CompositionLocalProvider(LocalGalleryDark provides dark, LocalGalleryPreferences provides settings) {
+    CompositionLocalProvider(LocalGalleryDark provides dark, LocalGalleryPreferences provides settings,
+        LocalGalleryMotion provides motionEnabled()) {
         MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
     }
 }

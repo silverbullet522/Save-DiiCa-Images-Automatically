@@ -3,6 +3,7 @@ package io.github.silverbullet522.diica.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -79,6 +80,7 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     val settings = LocalGalleryPreferences.current
     val compact = settings.compact
+    val motion = LocalGalleryMotion.current
     val artists = viewModel.artists
     val results = remember(artists, query, settings.favoriteKeys) { artistResults(artists, query, settings.favoriteKeys) }
     val visible = if (favoritesOnly) results.favorites else results.all
@@ -161,8 +163,9 @@ fun ArtistsScreen(viewModel: GalleryViewModel, actions: AppActions, onOpen: (Art
                         }
                     }
                 }
-                items(visible, key = { it.key }) { artist ->
-                    ArtistTile(artist, compact, onClick = {
+                itemsIndexed(visible, key = { _, artist -> artist.key }) { index, artist ->
+                    val placement = if (motion) Modifier.animateItem(fadeInSpec = null) else Modifier
+                    ArtistTile(artist, compact, placement.cardEntrance(index, gridState), onClick = {
                         focus.clearFocus()
                         onOpen(artist)
                     })
@@ -233,11 +236,13 @@ private fun SearchArtists(query: String, onChange: (String) -> Unit, compact: Bo
 }
 
 @Composable
-private fun ArtistTile(artist: ArtistRecord, compact: Boolean, onClick: () -> Unit) {
+private fun ArtistTile(artist: ArtistRecord, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val favorite = artist.key in LocalGalleryPreferences.current.favoriteKeys
     val outline = if (favorite) colors.tertiary.copy(alpha = 0.48f) else colors.outlineVariant
-    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, outline),
+    val interactions = remember { MutableInteractionSource() }
+    Surface(onClick = onClick, modifier = modifier.cardPress(interactions), interactionSource = interactions,
+        shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, outline),
         color = colors.surface) {
         if (compact) {
             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,

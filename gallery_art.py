@@ -132,6 +132,14 @@ def symbol(name: str, size: int, color: str) -> Image.Image:
     elif name == "folder":
         line((2, 6), (2, 19), (22, 19), (22, 7), (12, 7), (10, 4), (2, 4), (2, 7))
         line((2, 10), (22, 10))
+    elif name == "stack":
+        line((2, 8), (12, 3), (22, 8), (12, 13), (2, 8))
+        for y in (12, 16):
+            line((2, y), (12, y + 5), (22, y))
+    elif name == "flip":
+        draw.rounded_rectangle((25, 10, 71, 85), radius=8, outline=color, width=7)
+        draw.arc((3, 27, 93, 73), -27, 208, fill=color, width=8)
+        line((2, 16), (6, 18), (7, 14))
     elif name == "download":
         line((12, 2), (12, 15))
         line((7, 10), (12, 15), (17, 10))

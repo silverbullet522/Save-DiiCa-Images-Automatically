@@ -2,6 +2,8 @@ package io.github.silverbullet522.diica.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -108,7 +114,7 @@ fun PacksScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ArtistHeader(artist, packState)
+                ArtistHeader(artist, packState, Modifier.cardEntrance(0, gridState))
             }
             packState.error?.let { error ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -131,8 +137,9 @@ fun PacksScreen(
                     }
                 }
             }
-            items(packs, key = { it.id }) { pack ->
-                PackCard(pack, pack.id in selected, onOpen = { onOpen(pack) },
+            itemsIndexed(packs, key = { _, pack -> pack.id }) { index, pack ->
+                PackCard(pack, pack.id in selected, modifier = Modifier.cardEntrance(index + 1, gridState),
+                    reveal = index == 0, onOpen = { onOpen(pack) },
                     onToggle = { viewModel.togglePack(artistKey, pack.id) })
             }
         }
@@ -140,14 +147,14 @@ fun PacksScreen(
 }
 
 @Composable
-private fun ArtistHeader(artist: ArtistRecord, state: PackListState) {
+private fun ArtistHeader(artist: ArtistRecord, state: PackListState, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val packs = state.packs.orEmpty()
     val cover = packs.firstOrNull()?.previewUri ?: artist.avatarUri
     val dark = LocalGalleryDark.current
     val background = if (dark) Color(0xFF292344) else Color(0xFFF2EAFF)
     val glow = if (dark) Color(0xFF573250) else Color(0xFFFFD8EB)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
         .background(Brush.horizontalGradient(listOf(background, glow)))) {
         // Keep the names legible even on older Android versions where the blur is a no-op.
         AsyncImage(model = cover, contentDescription = null, modifier = Modifier.matchParentSize().blur(12.dp),
@@ -177,32 +184,55 @@ private fun ArtistHeader(artist: ArtistRecord, state: PackListState) {
 }
 
 @Composable
-private fun PackCard(pack: Collection, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit) {
+private fun PackCard(
+    pack: Collection,
+    selected: Boolean,
+    modifier: Modifier,
+    reveal: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    var coverReady by remember(pack.previewUri) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    val rim = if (selected) Brush.linearGradient(listOf(Palette.Pink, Palette.Lavender, Palette.Pink))
+        else Brush.linearGradient(listOf(colors.outlineVariant, colors.primaryContainer, colors.outlineVariant))
     Card(
         onClick = onOpen,
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (selected) BorderStroke(2.dp, Palette.Pink) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.cardPress(source, selected),
+        interactionSource = source,
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, rim),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 4.dp else 1.dp),
     ) {
-        Box {
+        Box(Modifier.padding(start = 7.dp, end = 7.dp, top = 7.dp).clip(shape)) {
             AsyncImage(
                 model = pack.previewUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onSuccess = { if (reveal) coverReady = true },
                 modifier = Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(colors.surfaceVariant).foilSweep(Palette.Lavender, selected, coverReady),
             )
+            Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(alpha = 0.28f), shape))
             CheckCircle(selected, pack.title, onToggle, Modifier.align(Alignment.TopEnd))
         }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,
+            (if (selected) colors.tertiaryContainer else colors.primaryContainer).copy(alpha = 0.38f))))
+            .padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(pack.title, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TypeChip("${pack.itemCount} 张")
+                Icon(Icons.Default.DateRange, "公开日期", Modifier.size(15.dp), tint = colors.onSurfaceVariant)
                 Text(formatPublicDate(pack.publishedAtMs), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
+                    color = colors.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onPrimaryContainer,
+                    modifier = Modifier.background(colors.primaryContainer, RoundedCornerShape(10.dp))
+                        .padding(4.dp).size(20.dp))
             }
         }
     }

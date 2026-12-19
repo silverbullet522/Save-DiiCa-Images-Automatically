@@ -6,7 +6,7 @@
 
 | 目录 / 文件 | 内容 |
 | --- | --- |
-| `downloader.py`、`gallery_ui.py`、`gallery_art.py`、`gallery_preferences.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
+| `downloader.py`、`gallery_ui.py`、`gallery_art.py`、`gallery_motion.py`、`gallery_preferences.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
 | `android/` | 安卓版（Kotlin + Jetpack Compose） |
 | `web/` | 网页版（原生 JavaScript 模块，无需构建，可安装为 PWA） |
 | `tests/` | Windows 版单元测试 |
@@ -74,6 +74,12 @@ python -m http.server 8765 -d web   # 打开 http://localhost:8765/
 - `web/tests/parity.html?artist=艺人ID&pack=卡包ID` 会真实下载一个卡包并列出每个文件的大小与 MD5，用于和 Windows 版的下载结果对比。
 - 图标由 `python tools/make_web_icons.py` 从 `01-flat-chibi.png` 生成。
 - 推送到 `main` 且 `web/` 有改动时，GitHub Actions（`.github/workflows/deploy-web.yml`）先运行测试，再发布到 GitHub Pages。仓库需在 Settings → Pages 把 Source 设为 “GitHub Actions”。
+
+## 动效验证
+
+三端的动画都只处理显示层。Windows 的 `gallery_motion.py` 用 Tk 定时器和 Pillow，网页的 `web/js/motion.js` 使用 Web Animations API，安卓的 `CardMotion.kt` 和 `PreviewMotion.kt` 使用 Compose。
+
+修改动效时，分别在开启和关闭系统动画的情况下检查卡包入场、勾选、翻面、旋转和切卡。也要在网络较慢时连续切换卡片、翻面中途缩放或退出，确认迟到的图片不会替换当前卡面，原图加载完成后不会重复播放进场动画。
 
 ## 发布新版本
 

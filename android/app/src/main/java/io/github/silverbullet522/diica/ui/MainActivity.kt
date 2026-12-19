@@ -11,6 +11,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +97,17 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
         )
     }
 
-    NavHost(navController, startDestination = "artists") {
+    val motion = LocalGalleryMotion.current
+    NavHost(navController, startDestination = "artists",
+        enterTransition = {
+            if (motion) fadeIn(tween(180)) + slideInHorizontally(tween(275)) { it / 12 } else EnterTransition.None
+        },
+        exitTransition = { if (motion) fadeOut(tween(130)) else ExitTransition.None },
+        popEnterTransition = { if (motion) fadeIn(tween(210)) else EnterTransition.None },
+        popExitTransition = {
+            if (motion) fadeOut(tween(155)) + slideOutHorizontally(tween(205)) { it / 14 } else ExitTransition.None
+        },
+    ) {
         composable("artists") {
             ArtistsScreen(viewModel, actions, onOpen = { navController.navigate("packs/${Uri.encode(it.key)}") })
         }
@@ -105,7 +124,14 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
                     navController.navigate("preview/${Uri.encode(key)}/${Uri.encode(id)}/${Uri.encode(it.id)}")
                 })
         }
-        composable("preview/{key}/{id}/{item}") { entry ->
+        composable("preview/{key}/{id}/{item}",
+            enterTransition = {
+                if (motion) scaleIn(tween(330), initialScale = 0.88f) + fadeIn(tween(180)) else EnterTransition.None
+            },
+            popExitTransition = {
+                if (motion) scaleOut(tween(200), targetScale = 0.92f) + fadeOut(tween(150)) else ExitTransition.None
+            },
+        ) { entry ->
             PreviewScreen(viewModel,
                 artistKey = Uri.decode(entry.arguments?.getString("key").orEmpty()),
                 packId = Uri.decode(entry.arguments?.getString("id").orEmpty()),

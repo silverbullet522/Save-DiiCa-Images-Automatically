@@ -1,9 +1,13 @@
 package io.github.silverbullet522.diica.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -204,14 +209,18 @@ fun DetailScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    PackHeader(pack, shown, state)
+                    PackHeader(pack, shown, state, Modifier.cardEntrance(0, gridState))
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     CardsHeader(shown.itemCount, state, visible.size, filter,
                         onFilter = { viewModel.filters[packId] = it })
                 }
-                items(visible, key = { it.id }) { item ->
+                itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
+                    val placement = if (LocalGalleryMotion.current) {
+                        Modifier.animateItem(fadeInSpec = null, placementSpec = tween(230), fadeOutSpec = null)
+                    } else Modifier
                     CardTile(item, item.id in selected, gridImageUri(item, tilePx), titleLines, compact,
+                        modifier = placement.cardEntrance(index + 1, gridState),
                         onOpen = { onPreview(item) }, onToggle = { viewModel.toggleItem(packId, item.id) })
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -237,26 +246,34 @@ private fun rememberTitleLines(items: List<Item>, width: Dp): Int {
 }
 
 @Composable
-private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) {
-    Surface(shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+private fun PackHeader(pack: Collection, shown: Collection, state: DetailState, modifier: Modifier) {
+    val image = pack.previewUri ?: state.header?.coverUri
+    var ready by remember(image) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier = modifier, shape = RoundedCornerShape(22.dp), shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val cover: @Composable (Modifier) -> Unit = { modifier ->
+            val cover: @Composable (Modifier) -> Unit = { art ->
+                val shape = RoundedCornerShape(16.dp)
                 AsyncImage(
-                    model = pack.previewUri ?: state.header?.coverUri, contentDescription = null,
+                    model = image, contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = modifier.aspectRatio(COVER_RATIO).background(MaterialTheme.colorScheme.surfaceVariant),
+                    onSuccess = { ready = true },
+                    modifier = art.aspectRatio(COVER_RATIO).clip(shape).background(colors.surfaceVariant)
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
+                        .foilSweep(Palette.Lavender, reveal = ready),
                 )
             }
             if (maxWidth >= 620.dp) {
                 val coverWidth = minOf(520.dp, maxWidth * 0.45f)
                 Row {
                     cover(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
-                        .width(coverWidth).clip(RoundedCornerShape(14.dp)))
+                        .width(coverWidth))
                     PackDescription(shown, state)
                 }
             } else {
                 Column {
-                    cover(Modifier.fillMaxWidth())
+                    cover(Modifier.padding(start = 7.dp, top = 7.dp, end = 7.dp).fillMaxWidth())
                     PackDescription(shown, state)
                 }
             }
@@ -267,8 +284,9 @@ private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) 
 @Composable
 private fun PackDescription(shown: Collection, state: DetailState) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-        listOf(colors.primaryContainer.copy(alpha = 0.44f), colors.surface))).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(
+        listOf(colors.surface, colors.primaryContainer.copy(alpha = 0.32f),
+            colors.tertiaryContainer.copy(alpha = 0.15f)))).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(14.dp), tint = colors.primary)
             Text(shown.artist, color = colors.primary, style = MaterialTheme.typography.labelLarge,
@@ -409,7 +427,7 @@ private fun FilterRow(
 }
 
 @Composable
-private fun RarityBadge(name: String) {
+private fun RarityBadge(name: String, selected: Boolean) {
     val tier = rarityStyle(name)
     if (tier == null) {
         Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -422,11 +440,21 @@ private fun RarityBadge(name: String) {
         tier.light.copy(alpha = if (dark) 0.22f else 0.40f),
         tier.light.copy(alpha = if (dark) 0.10f else 0.17f),
     ))
-    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(wash)
+    val shape = RoundedCornerShape(7.dp)
+    val glint = if (LocalGalleryMotion.current) {
+        val spin = animateFloatAsState(if (selected) 1f else 0f, tween(360), label = "Rarity glint")
+        Modifier.graphicsLayer {
+            val angle = spin.value
+            rotationZ = 90f * angle
+            scaleX = 1f + 1.6f * angle * (1f - angle)
+            scaleY = scaleX
+        }
+    } else Modifier
+    Row(Modifier.clip(shape).background(wash).border(1.dp, ink.copy(alpha = if (selected) 0.54f else 0.15f), shape)
         .clearAndSetSemantics { contentDescription = "稀有度 $name" }
         .padding(horizontal = 6.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(11.dp), tint = ink)
+        Icon(painterResource(R.drawable.ic_glint), null, glint.size(11.dp), tint = ink)
         Text(tier.code, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold,
             color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -439,17 +467,28 @@ private fun CardTile(
     imageUri: String?,
     titleLines: Int,
     compact: Boolean,
+    modifier: Modifier,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val accent = rarityStyle(item.rarity)?.light ?: Palette.Lavender
+    val outline = if (selected) {
+        BorderStroke(2.dp, Brush.linearGradient(listOf(Palette.Pink, accent, Palette.Pink)))
+    } else BorderStroke(1.dp, colors.outlineVariant)
     Card(
         onClick = onOpen,
+        modifier = modifier.cardPress(source, selected),
+        interactionSource = source,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (selected) BorderStroke(2.dp, Palette.Pink) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = outline,
     ) {
-        Column(Modifier.padding(TILE_PADDING)) {
+        Column(Modifier.background(Brush.verticalGradient(
+            listOf(colors.surface, accent.copy(alpha = if (selected) 0.19f else 0.055f))))
+            .padding(TILE_PADDING)) {
             Box {
                 AsyncImage(
                     // An explicit cache key lets the preview reuse this bitmap as its placeholder.
@@ -459,7 +498,8 @@ private fun CardTile(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().aspectRatio(CARD_RATIO)
-                        .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                        .clip(RoundedCornerShape(10.dp)).background(colors.surfaceVariant)
+                        .foilSweep(accent, selected),
                 )
                 CheckCircle(selected, item.title, onToggle, Modifier.align(Alignment.TopEnd))
             }
@@ -468,7 +508,7 @@ private fun CardTile(
             Row(Modifier.padding(top = 7.dp).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(Modifier.weight(1f)) {
-                    item.rarity?.let { RarityBadge(it) }
+                    item.rarity?.let { RarityBadge(it, selected) }
                 }
                 KIND_LABELS[item.kind]?.let { label ->
                     val icon = Modifier.size(18.dp).clip(CircleShape)

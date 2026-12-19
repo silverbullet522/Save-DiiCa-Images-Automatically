@@ -1,5 +1,6 @@
 // 卡包详情: cover, facts, description, filters and the card grid, read 24 cards at a time.
 import { KIND_LABELS, formatPublicDate, orderRarities, rarityTier } from "../catalog.js";
+import { galleryMotion } from "../motion.js";
 import {
   artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
 } from "../dom.js";
@@ -48,6 +49,7 @@ export function detailView({ artistKey, packId, openCard }) {
     h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded),
     filters, grid, footer);
   const el = h("section", { class: "view detail" }, missing, body);
+  const stopMotion = galleryMotion(el, grid);
 
   const current = () => findPack(artistKey, packId);
   const shown = () => detailState(packId).header?.collection ?? current();
@@ -103,6 +105,7 @@ export function detailView({ artistKey, packId, openCard }) {
     const badge = element.querySelector(".rarity");
     badge.hidden = !item.rarity;
     badge.dataset.tier = rarityTier(item.rarity);
+    element.dataset.tier = badge.dataset.tier;
     badge.title = item.rarity ?? "";
     badge.querySelector("span").textContent = badge.title;
     const kind = element.querySelector(".type-chip");
@@ -211,6 +214,7 @@ export function detailView({ artistKey, packId, openCard }) {
   }
 
   function destroy() {
+    stopMotion();
     observer.disconnect();
     resize.disconnect();
   }

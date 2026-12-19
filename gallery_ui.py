@@ -19,6 +19,7 @@ from tkinter import filedialog, font as tkfont, messagebox
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk, UnidentifiedImageError
 from gallery_art import avatar_ring, preview_glow, stage_background, symbol
+from gallery_motion import Animator, CardStage, ease_out, foil, motion_enabled
 from gallery_preferences import Preferences, THEMES, preferences_path
 
 from downloader import (
@@ -619,6 +620,59 @@ class ImageSlot:
     on_click: object | None = None
     photo: object | None = None  # the shown PhotoImage, or PREVIEW_LOADED
     radius: int = 0
+    tile: tk.Canvas | None = None
+
+
+class PackFan:
+    """A shortcut to the newest packs, reusing thumbnails already loaded by the grid."""
+
+    def __init__(self, band, packs, motion, open_pack, center):
+        self.band = band
+        self.center = center
+        self.motion = motion
+        self.spread = 0.
+        self.expanded = False
+        self.photos = {}
+        self.covers = {}
+        # Create the drawing order up front so a slow request cannot cover the newest pack.
+        for index in reversed(range(min(3, len(packs)))):
+            pack = packs[index]
+            card = band.create_image(*center)
+            self.covers[pack.id] = (card, (0, -1, 1)[index])
+            band.tag_bind(card, "<Button-1>", lambda _, p=pack: open_pack(p))
+            band.tag_bind(card, "<Enter>", lambda _: band.configure(cursor="hand2"))
+            band.tag_bind(card, "<Leave>", lambda _: band.configure(cursor=""))
+        band.bind("<Motion>", lambda event: self.expand(
+            abs(event.x - center[0]) < px(144) and abs(event.y - center[1]) < px(54)))
+        band.bind("<Leave>", lambda _: self.expand(False))
+
+    def show(self, pack_id, image):
+        if pack_id not in self.covers:
+            return
+        card, direction = self.covers[pack_id]
+        width = px(118)
+        cover = ImageOps.fit(image.convert("RGB"), (width, round(width * COVER_RATIO)))
+        cover = ImageOps.expand(cover, px(2), "#e1d6ff")
+        cover = round_corners(cover, px(7)).rotate(-direction * 10, Image.Resampling.BICUBIC, expand=True)
+        self.photos[card] = ImageTk.PhotoImage(cover)
+        self.band.itemconfigure(card, image=self.photos[card])
+        if len(self.photos) == 1:
+            self._animate(1., 420)
+
+    def expand(self, active):
+        if active != self.expanded and self.photos:
+            self.expanded = active
+            self._animate(1.75 if active else 1., 260)
+
+    def _animate(self, target, duration):
+        start = self.spread
+        def arrange(t):
+            self.spread = start + (target - start) * ease_out(t)
+            cx, cy = self.center
+            for card, direction in self.covers.values():
+                lift = 4 if direction else -3 * self.spread
+                self.band.coords(card, cx + px(40 * self.spread * direction), cy + px(lift))
+        self.motion.play(self, duration, arrange)
 
 
 class RoundedButton(tk.Canvas):
@@ -923,10 +977,19 @@ class CheckToggle(tk.Canvas):
             self._photos[key] = self._draw(state)
         self.itemconfigure(self._item, image=self._photos[key])
 
-    def _draw(self, state: str) -> ImageTk.PhotoImage:
+    def pop(self, t: float) -> None:
+        if t >= 1:
+            self._render()
+            return
+        # Compress the seal, overshoot slightly and settle on the cached tick.
+        factor = 1 - .36 * math.cos(2.5 * math.pi * t) * (1 - t) ** 2
+        self._pop = self._draw("on", factor)
+        self.itemconfigure(self._item, image=self._pop)
+
+    def _draw(self, state: str, factor: float = 1.0) -> ImageTk.PhotoImage:
         scale = 4
         size = self._size * scale
-        inset = px(2) * scale
+        inset = max(0, round(size / 2 - (size / 2 - px(2) * scale) * factor))
         line = max(1, round(1.5 * UI_SCALE)) * scale
         image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
@@ -1274,7 +1337,9 @@ class DownloaderApp:
         self.preview_offset = (0.0, 0.0)
         self.preview_drag: tuple[float, float, float, float] | None = None
         self.preview_quality_job: str | None = None
-        self.preview_photo: ImageTk.PhotoImage | None = None
+        self.stage: CardStage | None = None
+        self.gallery_motion = Animator(root)
+        self.revealed: set[str] = set()
         self.download_cancel = threading.Event()
         self.download_thread: threading.Thread | None = None
         self.download_errors: list[str] = []
@@ -1302,6 +1367,9 @@ class DownloaderApp:
             self.status.set("无法保存偏好设置，本次使用期间仍然有效。")
 
     def _follow_system(self) -> None:
+        self.gallery_motion.enabled = motion_enabled()
+        if self.stage:
+            self.stage.motion.enabled = self.gallery_motion.enabled
         if self.preferences.theme == "system" and self.modal is None:
             self._apply_theme()
         self.root.after(2500, self._follow_system)
@@ -1664,6 +1732,8 @@ class DownloaderApp:
         self.scroll_positions[self._scroll_key()] = self.scroll.pixels()
 
     def _begin_render(self, keep_pixels: bool = False) -> tuple[tk.Frame, float]:
+        self.gallery_motion.clear()
+        self.pack_fan = None
         pixels = self.scroll.pixels() if keep_pixels else self.scroll_positions.get(self._scroll_key(), 0)
         self.view_generation += 1
         self.image_slots.clear()
@@ -1711,6 +1781,10 @@ class DownloaderApp:
             self._register_image("heading:" + artist.key, image, band, artist.avatar_uri,
                                  (size, size), True)
         left = px(128)
+        packs = self._packs(artist)
+        if packs and width - left - px(535) >= measure_font(19, True).measure(artist.name):
+            self.pack_fan = PackFan(band, packs, self.gallery_motion, self._open_collection,
+                                    (width - px(350), cy))
         title = fit_text(artist.name, measure_font(19, True), width - left - px(215))
         band.create_text(left, cy-px(15), text=title, font=ui_font(19, True), fill=colors.ink, anchor="w")
         band.create_text(left, cy+px(20), text=f"{artist.source.name}   /   {subtitle}",
@@ -1770,9 +1844,40 @@ class DownloaderApp:
 
     def _paint_card(self, outer: tk.Canvas) -> None:
         width, height = outer._card_size
-        outer._card_photo = self._card_surface(width, height, outer._hovered or outer._focused,
-                                               outer._selected)
+        active = outer._hovered or outer._focused
+        outer._card_photo = self._card_surface(width, height, active, outer._selected)
         outer.itemconfigure(outer._surface, image=outer._card_photo)
+        if outer._active != active:
+            outer._active = active
+            self._lift(outer, -px(4) if active else 0)
+            if active and outer._slot is not None:
+                self._shine(outer._slot)
+
+    def _lift(self, outer: tk.Canvas, target: int, delay: int = 0) -> None:
+        start = outer._offset
+        def move(t):
+            outer._move(round(start + (target - start) * ease_out(t)))
+        self.gallery_motion.play(outer, 190 if target else 235, move, delay)
+
+    def _shine(self, slot: ImageSlot, source: Image.Image | None = None) -> None:
+        motion = self.gallery_motion
+        widget = slot.label
+        if not motion.enabled or slot.photo is None or widget in motion.tracks:
+            return
+        # Keep extra pixels only for the duration of the reflection.
+        original = source if source is not None else ImageTk.getimage(slot.photo)
+        def reflect(t):
+            if t >= 1:
+                widget.configure(image=slot.photo)
+                widget._light = None
+                frame = original
+            else:
+                frame = foil(original, t)
+                widget._light = ImageTk.PhotoImage(frame)
+                widget.configure(image=widget._light)
+            if hasattr(widget, "_check"):
+                widget._check.show_background(frame, slot.size)
+        motion.play(widget, 590, reflect)
 
     def _card(self, grid: tk.Frame, index: int, columns: int,
               width: int, height: int, inset: int,
@@ -1788,12 +1893,22 @@ class DownloaderApp:
         outer._card_size = width, height
         outer._hovered = False
         outer._focused = False
+        outer._active = False
+        outer._slot = None
+        outer._offset = 0
+        outer._delay = 32 * (index % columns)
         outer._selected = selected
         outer._surface = outer.create_image(0, 0, anchor="nw")
         self._paint_card(outer)
         inner = tk.Frame(outer, bg=colors.card, width=width - 2 * inset, height=height - 2 * inset)
         inner.place(x=left + inset, y=top + inset)
         inner.pack_propagate(False)
+        def move(offset):
+            if offset != outer._offset:
+                outer._offset = offset
+                outer.coords(outer._surface, 0, offset)
+                inner.place_configure(y=top + inset + offset)
+        outer._move = move
         def sync_hover():
             if not outer.winfo_exists():
                 return
@@ -1826,9 +1941,12 @@ class DownloaderApp:
 
     def _register_image(self, key: str, label: tk.Label, owner: tk.Widget,
                         uri: str | None, size: tuple[int, int],
-                        circle: bool = False, on_click=None, radius: int = 0) -> None:
-        self.image_slots[key] = ImageSlot(label, owner, uri, size, circle, on_click,
-                                          radius=radius)
+                        circle: bool = False, on_click=None, radius: int = 0,
+                        tile: tk.Canvas | None = None) -> None:
+        slot = ImageSlot(label, owner, uri, size, circle, on_click, radius=radius, tile=tile)
+        self.image_slots[key] = slot
+        if tile is not None:
+            tile._slot = slot
         if on_click:
             label.configure(cursor="hand2")
             label.bind("<Button-1>", lambda _event: on_click())
@@ -1841,6 +1959,10 @@ class DownloaderApp:
 
     def _update_selection_button(self, button: CheckToggle, selected: bool) -> None:
         button.set(selected)
+        if selected:
+            self.gallery_motion.play(button, 285, button.pop)
+        else:
+            self.gallery_motion.cancel(button)
 
     def _artist_banner(self, parent: tk.Frame, matches: int) -> None:
         width = self._content_width()
@@ -2050,7 +2172,7 @@ class DownloaderApp:
             cover.pack(anchor="w")
             go = lambda p=pack: self._open_collection(p)
             self._register_image("pack:" + pack.id, image, cover, pack.preview_uri,
-                                 (cover_width, cover_height), on_click=go, radius=px(11))
+                                 (cover_width, cover_height), on_click=go, radius=px(11), tile=outer)
             self._bind_tile_keys(outer, go)
             title = label(inner, titles[index], 11, True, justify="left", anchor="nw",
                           wraplength=cover_width + px(8), cursor="hand2")
@@ -2073,7 +2195,7 @@ class DownloaderApp:
             holder["button"] = button
             button.overlay(image, px(7))
             label(info, format_public_date(pack.published_at_ms), 9, fg=colors.muted).pack(side="left")
-            self._chip(info, f"{pack.item_count} 张").pack(side="right")
+            self._chip(info, f"{pack.item_count} 张", icon="stack").pack(side="right")
         self._update_actions()
         self.scroll.restore_pixels(pixels)
 
@@ -2221,25 +2343,31 @@ class DownloaderApp:
         loaded = f"已加载 {len(state.items)} / {total} 张"
         return f"显示 {self.shown_items} 张 · {loaded}" if any(self._current_filter()) else loaded
 
-    def _chip(self, parent: tk.Widget, text: str, *, rarity: bool = False) -> tk.Canvas:
+    def _chip(self, parent: tk.Widget, text: str, *, rarity: bool = False,
+              icon: str | None = None, palette=None) -> tk.Canvas:
+        palette = palette or colors
         font = measure_font(8, True)
-        width, height = font.measure(text) + 2 * px(7), self._chip_height()
+        lead = px(17) if icon else 0
+        width, height = font.measure(text) + 2 * px(7) + lead, self._chip_height()
         chip = tk.Canvas(parent, width=width, height=height, bg=parent.cget("bg"),
                          bd=0, highlightthickness=0)
-        bg, fg = colors.accent_tint, colors.accent
+        bg, fg = palette.accent_tint, palette.accent
         if rarity:
             rank = RARITY_ORDER.index(text) // 2 if text in RARITY_ORDER else 4
             if rank < 2:
-                bg, fg = ("#513a20", "#ffdf96") if colors.dark else ("#fff0cb", "#895100")
+                bg, fg = ("#513a20", "#ffdf96") if palette.dark else ("#fff0cb", "#895100")
             elif rank == 2:
-                bg, fg = colors.blush, colors.heart
+                bg, fg = palette.blush, palette.heart
             elif rank == 3:
-                bg, fg = ("#153e48", "#8de9e0") if colors.dark else ("#daf7f3", "#12665f")
+                bg, fg = ("#153e48", "#8de9e0") if palette.dark else ("#daf7f3", "#12665f")
             else:
-                bg, fg = colors.image_bg, colors.muted
+                bg, fg = palette.image_bg, palette.muted
         chip._photo = shape_photo(width, height, height // 2, bg)
         chip.create_image(0, 0, image=chip._photo, anchor="nw")
-        chip.create_text(width // 2, height // 2, text=text, font=font, fill=fg)
+        if icon:
+            chip._icon = ImageTk.PhotoImage(symbol(icon, px(13), fg))
+            chip.create_image(px(13), height // 2, image=chip._icon)
+        chip.create_text((width + lead) // 2, height // 2, text=text, font=font, fill=fg)
         return chip
 
     @staticmethod
@@ -2282,7 +2410,7 @@ class DownloaderApp:
                    or item.small_uri or item.uri)
             self._register_image("item:" + item.id, image, picture, uri,
                                  (image_width, image_height), on_click=open_image,
-                                 radius=px(10))
+                                 radius=px(10), tile=outer)
             title = label(inner, compact_title(item.title, title_font, image_width - px(2),
                                                max_lines=lines),
                           9, justify="left", anchor="nw", wraplength=image_width + px(8),
@@ -2399,6 +2527,7 @@ class DownloaderApp:
 
     def _open_artist(self, artist: ArtistRecord) -> None:
         self._remember_scroll()
+        self.revealed.clear()
         self.artist = artist
         self.collection = None
         self.view = "packs"
@@ -2434,6 +2563,7 @@ class DownloaderApp:
 
     def _open_collection(self, collection: Collection) -> None:
         self._remember_scroll()
+        self.revealed.clear()
         self.collection = collection
         self.view = "detail"
         self.detail_cancel.set()
@@ -2549,6 +2679,12 @@ class DownloaderApp:
                 in_view = y + slot.owner.winfo_height() >= top and y <= bottom
             if not in_view:
                 continue
+            if (slot.tile is not None and key not in self.revealed
+                    and top + 330 - slot.size[1] <= y <= bottom - 330):
+                self.revealed.add(key)
+                if self.gallery_motion.enabled and not slot.tile._active:
+                    slot.tile._move(px(10))
+                    self._lift(slot.tile, 0, slot.tile._delay)
             identity = (token, key)
             visible.add(identity)
             if not slot.uri or slot.photo is not None or identity in self.image_failed:
@@ -2612,8 +2748,13 @@ class DownloaderApp:
             photo = ImageTk.PhotoImage(image)
             slot.photo = photo
             slot.label.configure(image=photo, text="")
-            if key.startswith("modal:"):
-                self.preview_image_data = content
+            if self.pack_fan and key.startswith("pack:"):
+                self.pack_fan.show(key[5:], image)
+            if key.startswith("hero:") and key not in self.revealed:
+                self.revealed.add(key)
+                self._shine(slot, image)
+            elif slot.tile is not None and slot.tile._active:
+                self._shine(slot, image)
             if slot.on_click:
                 slot.label.bind("<Button-1>", lambda _event, f=slot.on_click: f())
         except (UnidentifiedImageError, OSError, ValueError) as exc:
@@ -2625,6 +2766,7 @@ class DownloaderApp:
             return
         self.image_failed.add((self.view_generation, key))
         if key.startswith("modal:"):
+            self.stage.stop()
             self._preview_show(None, final=False)
             slot.label.configure(text="图片加载失败\n点击重试")
             slot.label.bind("<Button-1>", lambda _event, k=key: self._retry_image(k))
@@ -2696,8 +2838,8 @@ class DownloaderApp:
         self.preview_title = label(heading, item.title, 11, True, fg=WHITE, justify="left",
                                    anchor="w", wraplength=px(430))
         self.preview_title.pack(anchor="w", fill="x")
-        self.preview_meta = label(heading, "", 9, fg=NIGHT_TEXT, anchor="w")
-        self.preview_meta.pack(anchor="w", pady=(px(3), 0))
+        self.preview_tags = tk.Frame(heading, bg=NIGHT)
+        self.preview_tags.pack(anchor="w", pady=(px(5), 0))
         bottom = tk.Frame(modal, bg=NIGHT)
         bottom.pack(side="bottom", fill="x", padx=px(20), pady=(px(8), px(18)))
         self.preview_prev_button = self._button(bottom, "← 上一张",
@@ -2710,10 +2852,19 @@ class DownloaderApp:
         self.preview_next_button.pack(side="right")
         center = tk.Frame(bottom, bg=NIGHT)
         center.pack(side="left", expand=True)
-        self.preview_counter = label(center, "", 10, True, fg="#d8c4ff")
-        self.preview_counter.pack(side="left")
+        position = tk.Frame(center, bg=NIGHT)
+        position.pack(side="left")
+        self.preview_counter = label(position, "", 9, True, fg="#e3d9ff")
+        self.preview_counter.pack()
+        self.preview_rail = tk.Canvas(position, width=px(56), height=px(4), bg=NIGHT,
+                                      bd=0, highlightthickness=0)
+        self.preview_rail.pack(pady=(px(3), 0))
+        self.preview_rail.create_line(0, px(2), px(56), px(2), fill="#443959", width=px(2))
+        self.preview_marker = self.preview_rail.create_line(0, px(2), px(9), px(2),
+                                                           fill=PINK, width=px(3), capstyle="round")
+        self.preview_position = 0.0
         self.preview_flip_button = self._button(center, "查看背面", self._flip_preview,
-                                                variant="soft", small=True)
+                                                variant="soft", small=True, icon="flip")
         self.preview_flip_button.pack(side="left", padx=(px(14), 0))
         zoom_row = tk.Frame(modal, bg=NIGHT)
         zoom_row.pack(side="bottom", fill="x", padx=px(20), pady=(px(4), 0))
@@ -2736,7 +2887,7 @@ class DownloaderApp:
         self.preview_canvas = tk.Canvas(self.preview_stage, bg=NIGHT, bd=0, highlightthickness=0)
         self.preview_canvas.pack(fill="both", expand=True)
         self.preview_halo = self.preview_canvas.create_image(0, 0, anchor="nw")
-        self.preview_image_item = self.preview_canvas.create_image(0, 0, anchor="nw")
+        self.stage = CardStage(self.preview_canvas)
         self.preview_surface = PreviewSurface(self.preview_canvas)
         self.preview_canvas.bind("<ButtonPress-1>", self._preview_press)
         self.preview_canvas.bind("<B1-Motion>", self._preview_motion)
@@ -2746,12 +2897,20 @@ class DownloaderApp:
         modal.grab_set()
         modal.focus_set()
         self.preview_side = "front"
+        self.preview_direction = 1
         self._set_preview_item(item)
 
     def _set_preview_item(self, item: Item) -> None:
         if self.modal is None:
             return
+        if self.preview_quality_job:
+            self.preview_canvas.after_cancel(self.preview_quality_job)
+            self.preview_quality_job = None
         if self.preview_item_id is not None:
+            if self.stage:
+                effect = ("flip" if item.id == self.preview_item_id else
+                          "next" if self.preview_direction > 0 else "prev")
+                self.stage.prepare(effect, reverse=self.preview_side == "front")
             self.image_slots.pop("modal:" + self.preview_item_id, None)
         self.preview_item_id = item.id
         self.preview_pending_next = False
@@ -2760,17 +2919,28 @@ class DownloaderApp:
         self.preview_title.configure(text=item.title)
         back = self.preview_side == "back" and bool(item.back_uri)
         uri, smaller = preview_uris(item, back)
-        # Show a cached smaller version at once; the full-size image replaces it.
-        self._preview_begin(next((self.image_cache[u] for u in smaller if u in self.image_cache),
-                                 None))
-        self._register_image("modal:" + item.id, self.preview_surface, self.modal, uri, (1, 1))
-        self.preview_meta.configure(text=" · ".join(
-            part for part in (item.rarity, KIND_LABELS.get(item.kind), "背面" if back else None)
-            if part))
+        key = "modal:" + item.id
+        if uri not in self.image_cache:
+            self._preview_begin(next((self.image_cache[u] for u in smaller if u in self.image_cache),
+                                     None))
+        self._register_image(key, self.preview_surface, self.modal, uri, (1, 1))
+        if uri in self.image_cache:
+            self.image_cache.move_to_end(uri)
+            self._show_image(key, self.image_cache[uri])
+        self._preview_tags(item, back)
         self.preview_flip_button.configure(text="查看正面" if back else "查看背面",
                                            state="normal" if item.back_uri else "disabled")
         self._update_preview_controls()
         self._schedule_preview_resize()
+
+    def _preview_tags(self, item: Item, back: bool) -> None:
+        for widget in self.preview_tags.winfo_children():
+            widget.destroy()
+        if item.rarity:
+            badge = self._chip(self.preview_tags, item.rarity, rarity=True, icon="spark", palette=Night)
+            badge.pack(side="left", padx=(0, px(9)))
+        meta = "  ·  ".join(filter(None, (KIND_LABELS.get(item.kind), "背面" if back else "正面")))
+        label(self.preview_tags, meta, 9, fg=NIGHT_TEXT).pack(side="left")
 
     def _flip_preview(self) -> None:
         if self.modal is None or self.collection is None or self.preview_item_id is None:
@@ -2799,6 +2969,15 @@ class DownloaderApp:
         total = (len(items) if any(self._current_filter()) else
                  state.header.collection.item_count if state.header else len(items))
         self.preview_counter.configure(text=f"{index + 1} / {total}")
+        self.gallery_motion.cancel(self.preview_rail)
+        start = self.preview_position
+        target = index / max(1, total - 1)
+        def slide(t):
+            self.preview_position = start + (target - start) * ease_out(t)
+            x = px(2 + 43 * self.preview_position)
+            self.preview_rail.coords(self.preview_marker, x, px(2), x + px(9), px(2))
+        if start != target:
+            self.gallery_motion.play(self.preview_rail, 260, slide)
 
     def _navigate_preview(self, direction: int) -> None:
         if self.modal is None or self.collection is None or self.preview_item_id is None:
@@ -2808,6 +2987,7 @@ class DownloaderApp:
         index = next((i for i, card in enumerate(items)
                       if card.id == self.preview_item_id), -1)
         next_index = index + direction
+        self.preview_direction = direction
         if 0 <= next_index < len(items):
             self._set_preview_item(items[next_index])
         elif direction > 0 and next_index == len(items) and not state.complete:
@@ -2845,7 +3025,8 @@ class DownloaderApp:
         if self.modal is None or self.preview_item_id is None:
             return
         self.preview_title.configure(wraplength=max(px(150), self.modal.winfo_width() - px(210)))
-        self._render_preview()
+        if self.glow_size != self._preview_view():
+            self._render_preview()
 
     # ---- zoomable preview -------------------------------------------------------------
 
@@ -2903,9 +3084,9 @@ class DownloaderApp:
         canvas.coords(self.preview_surface.text, width / 2, height / 2)
         source = self.preview_source
         if source is None or width <= 2 or height <= 2:
-            canvas.itemconfigure(self.preview_halo, image="")
-            canvas.itemconfigure(self.preview_image_item, image="")
-            self.preview_photo = None
+            if not self.stage.previous:
+                canvas.itemconfigure(self.preview_halo, image="")
+            self.stage.show(None, (0, 0), (width, height))
             canvas.configure(cursor="")
             self._update_zoom_controls()
             return
@@ -2930,10 +3111,9 @@ class DownloaderApp:
                               box=box)
         if size == shown:
             frame = round_corners(frame, px(10))  # the whole card is in view
-        self.preview_photo = ImageTk.PhotoImage(frame)
-        canvas.itemconfigure(self.preview_image_item, image=self.preview_photo)
-        canvas.coords(self.preview_image_item, round(x0), round(y0))
-        canvas.configure(cursor="fleur" if shown[0] > width or shown[1] > height else "")
+        self.stage.show(frame, (round(x0), round(y0)), (width, height))
+        canvas.configure(cursor="fleur" if shown[0] > width or shown[1] > height
+                         else "hand2" if self.preview_fit_mode and self.preview_final else "")
         self._update_zoom_controls()
         if self.preview_quality_job:
             canvas.after_cancel(self.preview_quality_job)
@@ -2950,6 +3130,7 @@ class DownloaderApp:
                           fast: bool = True) -> None:
         if self.modal is None or not self.preview_final:
             return
+        self.stage.stop()
         fit = self._preview_fit_zoom()
         low, high = zoom_limits(fit)
         zoom = max(low, min(high, zoom))
@@ -2971,12 +3152,15 @@ class DownloaderApp:
 
     def _preview_fit(self) -> None:
         if self.modal is not None and self.preview_final:
+            self.stage.stop()
             self.preview_fit_mode = True
             self._render_preview()
 
     def _rotate_preview(self) -> None:
         """Rotate only the displayed bitmap. Switching side or card decodes it anew."""
         if self.modal is not None and self.preview_final and self.preview_source is not None:
+            if self.stage:
+                self.stage.prepare("rotate")
             self._preview_show(self.preview_source.transpose(Image.Transpose.ROTATE_270), final=True)
 
     def _zoom_menu(self) -> None:
@@ -3023,15 +3207,29 @@ class DownloaderApp:
         self.preview_drag = (event.x, event.y, *self.preview_offset)
 
     def _preview_motion(self, event) -> None:
-        if self.preview_drag is None or self.preview_fit_mode:
+        if self.preview_drag is None:
             return
         x, y, left, top = self.preview_drag
+        if self.preview_fit_mode:
+            if self.preview_final and (self.stage.shift or abs(event.x - x) > px(5)):
+                self.stage.drag(event.x - x)
+            return
         self.preview_offset = (left + event.x - x, top + event.y - y)
         self._render_preview(fast=True)
 
     def _preview_release(self, _event) -> None:
         if self.preview_drag is not None:
             self.preview_drag = None
+            if self.preview_fit_mode:
+                if self.stage.shift:
+                    origin = self.preview_item_id
+                    if abs(self.stage.shift) >= px(56):
+                        self._navigate_preview(1 if self.stage.shift < 0 else -1)
+                    if origin == self.preview_item_id:
+                        self.stage.snap_back()
+                return
+            if self.preview_quality_job:
+                self.preview_canvas.after_cancel(self.preview_quality_job)
             self._preview_settle()
 
     def _preview_double(self, event) -> None:
@@ -3046,6 +3244,9 @@ class DownloaderApp:
     def _close_modal(self) -> None:
         if self.modal is None:
             return
+        self.stage.stop()
+        self.stage = None
+        self.gallery_motion.cancel(self.preview_rail)
         if self.preview_resize_job:
             self.modal.after_cancel(self.preview_resize_job)
             self.preview_resize_job = None
@@ -3053,7 +3254,7 @@ class DownloaderApp:
             if key.startswith("modal:"):
                 del self.image_slots[key]
         if self.preview_quality_job:
-            self.modal.after_cancel(self.preview_quality_job)
+            self.preview_canvas.after_cancel(self.preview_quality_job)
             self.preview_quality_job = None
         self.modal.grab_release()
         self.modal.destroy()
@@ -3064,7 +3265,6 @@ class DownloaderApp:
         self.preview_source = None
         self.glow_photo = None
         self.preview_final = False
-        self.preview_photo = None
 
     def _start_pack_download(self, packs: list[Collection]) -> None:
         if not packs or (self.download_thread and self.download_thread.is_alive()):
@@ -3262,6 +3462,7 @@ class DownloaderApp:
 
     def _close(self) -> None:
         self.closed = True
+        self.gallery_motion.clear()
         self.catalog_cancel.set()
         self.detail_cancel.set()
         self.download_cancel.set()

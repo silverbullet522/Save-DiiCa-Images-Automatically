@@ -2,9 +2,12 @@ package io.github.silverbullet522.diica.ui
 
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -54,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,14 +65,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -99,7 +106,10 @@ fun CheckCircle(selected: Boolean, title: String, onToggle: () -> Unit, modifier
             .toggleable(selected, role = Role.Checkbox) { onToggle() },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(24.dp)) {
+        val scale by animateFloatAsState(if (selected) 1.1f else 1f,
+            if (LocalGalleryMotion.current) spring(dampingRatio = 0.45f, stiffness = 480f) else snap(),
+            label = "Selection")
+        Canvas(Modifier.size(24.dp).scale(scale)) {
             val radius = size.minDimension / 2
             drawCircle(if (selected) Palette.Pink else Palette.Night.copy(alpha = 0.36f), radius)
             drawCircle(Color.White, radius - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
@@ -129,14 +139,39 @@ fun ArtistFavorite(artist: ArtistRecord, modifier: Modifier = Modifier, corner: 
     val settings = LocalGalleryPreferences.current
     val favorite = artist.key in settings.favoriteKeys
     val colors = MaterialTheme.colorScheme
+    val motion = LocalGalleryMotion.current
     val scale by animateFloatAsState(if (favorite) 1.12f else 1f,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "Favorite heart")
+        if (motion) spring(dampingRatio = Spring.DampingRatioMediumBouncy) else snap(),
+        label = "Favorite heart")
+    val burst = remember(artist.key) { Animatable(1f) }
+    var previous by remember(artist.key) { mutableStateOf(favorite) }
+    LaunchedEffect(favorite, motion) {
+        val added = favorite && !previous
+        previous = favorite
+        if (added && motion) {
+            burst.snapTo(0f)
+            burst.animateTo(1f, tween(460))
+        } else burst.snapTo(1f)
+    }
     Box(modifier.size(48.dp).clip(CircleShape)
         .semantics { contentDescription = if (favorite) "取消收藏 ${artist.name}" else "收藏 ${artist.name}" }
         .toggleable(favorite, role = Role.Checkbox) { settings.toggleFavorite(artist.key) },
         contentAlignment = Alignment.Center) {
         Box(Modifier.offset(x = if (corner) 5.dp else 0.dp, y = if (corner) (-5).dp else 0.dp)
-            .size(if (corner) 28.dp else 38.dp).shadow(2.dp, CircleShape)
+            .size(if (corner) 28.dp else 38.dp)
+            .drawBehind {
+                val t = burst.value
+                if (t < 1f) {
+                    val radius = size.minDimension * (0.37f + 0.27f * t)
+                    repeat(8) { i ->
+                        rotate(22.5f + i * 45f) {
+                            drawCircle(if (i % 2 == 0) colors.tertiary else colors.primary,
+                                radius = 1.6.dp.toPx() * (1f - t), center = center + Offset(0f, radius))
+                        }
+                    }
+                }
+            }
+            .shadow(2.dp, CircleShape)
             .background(if (favorite) colors.tertiaryContainer else colors.surface, CircleShape),
             contentAlignment = Alignment.Center) {
             Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
@@ -274,7 +309,9 @@ fun DownloadPanel(status: DownloadStatus, onCancel: () -> Unit, onDismiss: () ->
                     Spacer(Modifier.height(6.dp))
                     val track = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
                     if (status.total > 0) {
-                        LinearProgressIndicator(progress = { (status.done.toFloat() / status.total).coerceIn(0f, 1f) },
+                        val progress by animateFloatAsState((status.done.toFloat() / status.total).coerceIn(0f, 1f),
+                            if (LocalGalleryMotion.current) tween(210) else snap(), label = "Download progress")
+                        LinearProgressIndicator(progress = { progress },
                             modifier = track, trackColor = colors.primaryContainer)
                     } else LinearProgressIndicator(modifier = track, trackColor = colors.primaryContainer)
                 } else {

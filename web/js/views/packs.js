@@ -1,5 +1,6 @@
 // 卡包: one artist's packs, read on first open, newest first; "N 个卡包" once loaded.
 import { formatPublicDate } from "../catalog.js";
+import { galleryMotion } from "../motion.js";
 import {
   artwork, checkCircle, favoriteButton, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
   updateFavorite,
@@ -26,6 +27,7 @@ export function packsView({ artistKey, openPack }) {
   const grid = h("div", { class: "pack-grid" });
   const loading = h("div", { class: "center-row" }, spinner());
   const el = h("section", { class: "view" }, header, notices, grid, loading);
+  const destroy = galleryMotion(el, grid);
 
   const bar = selectionBar({
     clear: () => clearSelectedPacks(artistKey),
@@ -93,5 +95,5 @@ export function packsView({ artistKey, openPack }) {
       chosen, packs.length, status.running);
   }
 
-  return { el, update, title: () => findArtist(artistKey)?.name ?? "", bar: bar.el };
+  return { el, update, destroy, title: () => findArtist(artistKey)?.name ?? "", bar: bar.el };
 }

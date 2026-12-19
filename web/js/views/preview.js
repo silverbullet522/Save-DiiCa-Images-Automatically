@@ -1,6 +1,7 @@
 // 预览: one card at full size over the pack, with zoom, paging and the card back.
-import { KIND_LABELS } from "../catalog.js";
+import { KIND_LABELS, rarityTier } from "../catalog.js";
 import { h, icon, iconButton, spinner } from "../dom.js";
+import { cameraFrames, previewChange, previewFrames, transitionFaces } from "../motion.js";
 import {
   artist as findArtist, detailState, filterOf, pack as findPack, packList, requestNextPage, requestPacks, state, visibleItems,
 } from "../state.js";
@@ -22,19 +23,23 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   let currentId = itemId;
   let showBack = false;
 
-  const image = h("img", { class: "preview-image", alt: "", draggable: "false" });
+  // Keep the currently displayed image until a real frame of the requested side arrives.
+  let face = null;
+  let settle = null;
   // A tiny downsample of the already loaded image supplies the ambient colors.
   // Display it without reading any pixels, so cross-origin thumbnails also work.
   const ambient = h("canvas", { class: "preview-glow", width: 24, height: 24, "aria-hidden": "true" });
   const glow = ambient.getContext("2d");
   const busy = spinner();
   const unavailable = h("p", { class: "preview-unavailable", role: "status", text: "暂时无法预览，请返回卡包查看。", hidden: true });
-  const stage = h("div", { class: "preview-stage" }, image, busy, unavailable);
+  const stage = h("div", { class: "preview-stage" }, busy, unavailable);
   const title = h("div", { class: "preview-title" });
-  const meta = h("div", { class: "preview-meta" });
+  const badge = h("span", { class: "rarity", hidden: true }, icon("star"), h("span"));
+  const details = h("span");
+  const meta = h("div", { class: "preview-meta" }, badge, details);
   const retry = h("button", { class: "button night", type: "button", hidden: true, onclick: () => {
     const item = items()[index()];
-    if (item) show(item, true);
+    if (item) show(item, index(), true);
     update();
   } }, icon("refresh"), "重试");
   const rotateButton = iconButton("rotate", "顺时针旋转 90°", rotate, {
@@ -43,10 +48,10 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   const top = h("div", { class: "preview-top" },
     iconButton("back", "返回", () => close(), { class: "icon-button night" }),
     h("div", { class: "preview-text" }, title, meta), retry, rotateButton);
-  const fit = iconButton("fit", "适应屏幕", () => setFit(), { class: "icon-button night" });
-  const zoomOut = iconButton("minus", "缩小", () => zoomBy(1 / ZOOM_STEP), { class: "icon-button night" });
+  const fit = iconButton("fit", "适应屏幕", () => changeCamera(setFit), { class: "icon-button night" });
+  const zoomOut = iconButton("minus", "缩小", () => zoomStep(1 / ZOOM_STEP), { class: "icon-button night" });
   const percent = h("span", { class: "zoom-percent", text: "—" });
-  const zoomIn = iconButton("plus", "放大", () => zoomBy(ZOOM_STEP), { class: "icon-button night" });
+  const zoomIn = iconButton("plus", "放大", () => zoomStep(ZOOM_STEP), { class: "icon-button night" });
   const previous = iconButton("left", "上一张", () => go(-1), { class: "icon-button night" });
   const counter = h("span", { class: "preview-counter" });
   const flipText = h("span");
@@ -86,10 +91,12 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   function render(offsetX = 0) {
     if (!natural) return;
     const { cx, cy } = area();
-    image.style.width = `${natural.w}px`;
-    image.style.height = `${natural.h}px`;
+    face.el.style.transformOrigin = `${cx}px ${cy}px`;
+    const paper = face.paper;
+    paper.style.width = `${natural.w}px`;
+    paper.style.height = `${natural.h}px`;
     // Center the original around its origin first, then rotate it. Gestures stay in screen coordinates.
-    image.style.transform = `translate(${cx + x + offsetX}px, ${cy + y}px) rotate(${turns * 90}deg) scale(${scale}) translate(-50%, -50%)`;
+    paper.style.transform = `translate(${cx + x + offsetX}px, ${cy + y}px) rotate(${turns * 90}deg) scale(${scale}) translate(-50%, -50%)`;
     percent.textContent = full ? `${Math.round(scale * 100)}%` : "—";
     fit.disabled = zoomOut.disabled = !full || atFit;
     zoomIn.disabled = !full || scale >= maxScale();
@@ -103,11 +110,28 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     render();
   }
 
-  function rotate() {
+  function play(frames, previous = null) {
+    settle?.();
+    settle = transitionFaces(face, previous, frames, () => { settle = null; });
+  }
+
+  function changeCamera(action, quarterTurn = false) {
     if (!natural) return;
-    turns = (turns + 1) % 4;
-    resetGestures();
-    setFit();
+    const before = { scale, x, y };
+    action();
+    play(cameraFrames(before, { scale, x, y }, quarterTurn ? {
+      area: area(),
+      width: (turns % 2 ? natural.h : natural.w) * scale,
+      height: (turns % 2 ? natural.w : natural.h) * scale,
+    } : null));
+  }
+
+  function rotate() {
+    changeCamera(() => {
+      turns = (turns + 1) % 4;
+      resetGestures();
+      setFit();
+    }, true);
   }
 
   /** Zoom to target around a point of the stage (its centre by default). */
@@ -128,8 +152,9 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   }
 
   const zoomBy = (factor, px, py) => zoomTo(scale * factor, px, py);
+  const zoomStep = (factor) => changeCamera(() => zoomBy(factor));
 
-  function show(item, forceReload = false) {
+  function show(item, position, forceReload = false) {
     const back = showBack && !!item.backUri;
     const key = `${item.id}:${back}`;
     if (key === shownKey && !forceReload) return;
@@ -146,25 +171,48 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     rotateButton.disabled = fit.disabled = zoomOut.disabled = zoomIn.disabled = true;
     retry.hidden = true;
     busy.hidden = false;
-    glow?.clearRect(0, 0, ambient.width, ambient.height);
-    image.alt = item.title;
-    image.style.visibility = "hidden";
-    const reveal = (source, isFull) => {
-      if (imageRequest !== request) return;
+    stage.classList.remove("ready");
+    const reveal = async (source, isFull) => {
+      // Decoding can finish out of order, including after navigating away or closing the dialog.
+      if (imageRequest !== request || (!isFull && full)) return;
+      try { await source.decode?.(); } catch { /* Some engines only support the load event. */ }
+      if (imageRequest !== request || (!isFull && full)) return;
+      const next = { id: String(item.id), back, index: position };
+      const change = previewChange(face, next);
+      const previous = face;
+      source.onload = source.onerror = null;
+      source.className = "preview-image";
+      source.alt = item.title;
+      source.draggable = false;
+      if (change) {
+        const foil = h("span", { class: "preview-foil", "aria-hidden": "true" });
+        const paper = h("div", { class: "preview-paper" }, source, foil);
+        const layer = h("div", { class: "preview-layer" }, paper);
+        face = { ...next, el: layer, paper, foil, image: source };
+        previous?.el.setAttribute("aria-hidden", "true");
+        stage.insertBefore(layer, busy);
+      } else {
+        // Swap the thumbnail in place so a full-size response cannot interrupt a flip.
+        face.image.replaceWith(source);
+        face.image = source;
+      }
       natural = { w: source.naturalWidth || 1, h: source.naturalHeight || 1 };
       full = isFull;
-      image.src = source.src;
-      image.style.visibility = "visible";
+      stage.classList.add("ready");
+      glow?.clearRect(0, 0, ambient.width, ambient.height);
       glow?.drawImage(source, 0, 0, ambient.width, ambient.height);
       rotateButton.disabled = false;
       if (isFull) busy.hidden = true;
       setFit();
+      if (change) {
+        play(previewFrames(change, area(), tile?.getBoundingClientRect(), {
+          width: natural.w * scale, height: natural.h * scale,
+        }), previous);
+      }
     };
     if (placeholder && placeholder !== original) {
       const early = new Image();
-      early.onload = () => {
-        if (!full) reveal(early, false);
-      };
+      early.onload = () => reveal(early, false);
       early.src = placeholder;
     }
     const loader = new Image();
@@ -172,10 +220,17 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     loader.onload = () => reveal(loader, true);
     loader.onerror = () => {
       if (imageRequest !== request) return;
-      busy.hidden = false;
+      busy.hidden = true;
       retry.hidden = false;
-      meta.textContent = "原图加载失败";
+      meta.hidden = false;
+      details.textContent = "原图加载失败";
       if (natural) setFit();
+      else {
+        settle?.();
+        face?.el.remove();
+        face = null;
+        glow?.clearRect(0, 0, ambient.width, ambient.height);
+      }
     };
     if (original) loader.src = original;
     else loader.onerror();
@@ -219,11 +274,13 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
 
   stage.addEventListener("wheel", (event) => {
     event.preventDefault();
+    settle?.();
     const rect = stage.getBoundingClientRect();
     zoomBy(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.002)), event.clientX - rect.left, event.clientY - rect.top);
   }, { passive: false });
 
   stage.addEventListener("pointerdown", (event) => {
+    settle?.();
     try {
       stage.setPointerCapture(event.pointerId);
     } catch {
@@ -285,14 +342,16 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     pointers.delete(event.pointerId);
     if (gesture?.kind === "drag" && pointers.size === 0) {
       const dx = point.x - gesture.start.x;
-      if (atFit && gesture.moved && Math.abs(dx) > 60) {
+      if (event.type === "pointercancel") {
+        lastTap = 0;
+      } else if (atFit && gesture.moved && Math.abs(dx) > 60) {
         go(dx < 0 ? 1 : -1);
       } else if (!gesture.moved) {
         const now = performance.now();
         if (now - lastTap < 320) {
           lastTap = 0;
-          if (atFit) zoomTo(Math.max(fitScale() * 2.5, 1), point.x, point.y);
-          else setFit();
+          if (atFit) changeCamera(() => zoomTo(Math.max(fitScale() * 2.5, 1), point.x, point.y));
+          else changeCamera(setFit);
           return;
         }
         lastTap = now;
@@ -310,9 +369,9 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     if (event.key === "Escape") close();
     else if (event.key === "ArrowLeft") go(-1);
     else if (event.key === "ArrowRight") go(1);
-    else if (event.key === "+" || event.key === "=") zoomBy(ZOOM_STEP);
-    else if (event.key === "-") zoomBy(1 / ZOOM_STEP);
-    else if (event.key === "0") setFit();
+    else if (event.key === "+" || event.key === "=") zoomStep(ZOOM_STEP);
+    else if (event.key === "-") zoomStep(1 / ZOOM_STEP);
+    else if (event.key === "0") changeCamera(setFit);
     else if (event.key === "b" || event.key === "B") toggleBack();
     else if (event.key === "r" || event.key === "R") {
       if (!event.repeat) rotate();
@@ -322,6 +381,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   };
   window.addEventListener("keydown", onKey);
   const onResize = () => {
+    settle?.();
     if (!natural) return;
     if (atFit) setFit();
     else {
@@ -333,6 +393,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   window.addEventListener("resize", onResize);
 
   // ---- state ---------------------------------------------------------------------------
+  let warmed = "";
   function update() {
     const collection = findPack(artistKey, packId);
     const list = packList(artistKey);
@@ -362,10 +423,18 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     next.disabled = !item || !(position + 1 < all.length || (!detail.complete && !detail.loading));
     if (item) {
       unavailable.hidden = true;
-      show(item);
-      if (retry.hidden) meta.textContent = [item.rarity, KIND_LABELS[item.kind], back ? "背面" : null].filter(Boolean).join(" · ");
-      for (const neighbour of [all[position - 1], all[position + 1]]) {
-        if (neighbour?.mediumUri) new Image().src = neighbour.mediumUri;
+      badge.hidden = !item.rarity;
+      badge.dataset.tier = rarityTier(item.rarity);
+      badge.querySelector("span").textContent = item.rarity ?? "";
+      show(item, position);
+      if (retry.hidden) details.textContent = [KIND_LABELS[item.kind], back ? "背面" : null].filter(Boolean).join(" · ");
+      meta.hidden = badge.hidden && !details.textContent;
+      const neighbors = [all[position - 1], all[position + 1]]
+        .map((card) => showBack && card?.backUri ? card.backMediumUri : card?.mediumUri).filter(Boolean);
+      const key = neighbors.join("\n");
+      if (warmed !== key) {
+        warmed = key;
+        for (const uri of neighbors) new Image().src = uri;
       }
     } else {
       fit.disabled = zoomOut.disabled = zoomIn.disabled = true;
@@ -377,6 +446,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
 
   function destroy() {
     imageRequest++;
+    settle?.();
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
   }

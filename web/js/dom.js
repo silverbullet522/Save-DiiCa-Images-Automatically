@@ -147,7 +147,11 @@ export const spinner = (small = false) => h("span", { class: small ? "spinner sm
 export function artwork(className, fallback = "cards", lazy = true) {
   const image = h("img", { alt: "", decoding: "async", loading: lazy ? "lazy" : "eager" });
   image.addEventListener("error", () => image.classList.add("missing"));
-  image.addEventListener("load", () => image.classList.remove("missing"));
+  image.addEventListener("load", () => {
+    image.classList.remove("missing");
+    image.classList.add("loaded");
+  });
+  image.addEventListener("animationend", () => image.classList.remove("loaded"));
   return h("span", { class: className }, icon(fallback), image);
 }
 

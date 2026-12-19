@@ -13,6 +13,7 @@ const SHELL = [
   "js/download.js",
   "js/downloader.js",
   "js/md5.js",
+  "js/motion.js",
   "js/naming.js",
   "js/preferences.js",
   "js/state.js",

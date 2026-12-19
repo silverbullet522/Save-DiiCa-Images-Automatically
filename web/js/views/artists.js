@@ -1,5 +1,6 @@
 // The root view stays mounted below packs and details, preserving search and scroll on return.
 import { artistResults } from "../catalog.js";
+import { animate, arrangeArtists } from "../motion.js";
 import {
   artwork, favoriteButton, fill, h, icon, iconButton, notice, setArtwork, setChecked, syncList, updateFavorite,
 } from "../dom.js";
@@ -51,8 +52,10 @@ export function artistsView({ open }) {
   const el = h("section", { class: "view" }, banner, tools, notices, grid, empty);
 
   function filter(favorites) {
+    if (favoritesOnly === favorites) return;
     favoritesOnly = favorites;
     update();
+    animate(grid, [{ opacity: .45, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 230 });
   }
 
   function changeLayout(layout) {
@@ -123,7 +126,7 @@ export function artistsView({ open }) {
     const list = preferences.layout === "list";
     setChecked(gridButton, !list);
     setChecked(listButton, list);
-    grid.classList.toggle("compact", list);
+    arrangeArtists(grid, list);
     setChecked(allButton, !favoritesOnly);
     setChecked(favoritesButton, favoritesOnly);
     allCount.textContent = all.length;
