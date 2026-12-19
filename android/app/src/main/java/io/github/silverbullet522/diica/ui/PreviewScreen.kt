@@ -139,13 +139,16 @@ private val RotateIcon = materialIcon(name = "RotateCard") {
 }
 
 @Composable
-fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String, itemId: String, onBack: () -> Unit) {
+fun PreviewScreen(
+    viewModel: GalleryViewModel, artistKey: String, packId: String, itemId: String,
+    drawn: List<Item>? = null, drawIndex: Int = 0, onBack: () -> Unit,
+) {
     val pack = viewModel.pack(artistKey, packId)
     LaunchedEffect(viewModel.artists, pack == null) { if (pack == null) viewModel.requestPacks(artistKey) }
     val state = viewModel.detailState(packId)
-    val items = viewModel.visibleItems(packId)
+    val items = drawn ?: viewModel.visibleItems(packId)
     val itemCount by rememberUpdatedState(items.size)
-    val start = remember { items.indexOfFirst { it.id == itemId }.coerceAtLeast(0) }
+    val start = remember { if (drawn != null) drawIndex else items.indexOfFirst { it.id == itemId }.coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = start) { itemCount }
     var showBack by rememberSaveable { mutableStateOf(false) }
     // Keep the outgoing card rotated until the swipe finishes, including cancelled swipes.
@@ -164,21 +167,22 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
         }
     }
 
-    LightSystemBars()
+    if (drawn == null) LightSystemBars()
     // Reaching the end of the loaded cards fetches the next page, as "下一张" does on the desktop.
     // Keyed on pack too: restored onto this page, the pack arrives after the first composition.
     LaunchedEffect(pack, pager.currentPage, items.size, state.loading) {
-        if (pack != null && pager.currentPage >= items.size - 2 && !state.complete && !state.loading && state.error == null) {
+        if (drawn == null && pack != null && pager.currentPage >= items.size - 2 &&
+            !state.complete && !state.loading && state.error == null) {
             viewModel.requestNextPage(pack)
         }
     }
 
     val current = items.getOrNull(pager.currentPage)
     val back = showBack && current?.backUri != null
-    val total = if (viewModel.filters[packId]?.active == true || state.complete) items.size
+    val total = if (drawn != null || viewModel.filters[packId]?.active == true || state.complete) items.size
         else maxOf(state.header?.collection?.itemCount ?: 0, items.size)
     val canNext = pager.currentPage + 1 < items.size
-    val tier = rarityStyle(current?.rarity)
+    val tier = rarityStyle(current?.rarity) ?: if (drawn != null) RarityStyle.Normal else null
     val accent by animateColorAsState(if (back) Palette.Pink else tier?.light ?: Palette.Lavender,
         if (motion) tween(280) else snap(), label = "Stage light")
 
@@ -188,7 +192,7 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
         val compact = maxHeight < 480.dp
         val labelFits = maxWidth >= 352.dp && LocalDensity.current.fontScale <= 1.2f
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            PreviewHeader(current, back, pager.currentPage, total, compact, labelFits, onBack,
+            PreviewHeader(current, tier, back, pager.currentPage, total, compact, labelFits, onBack,
                 onFlip = { showBack = !showBack },
                 onRotate = { quarterTurns++ })
 
@@ -196,7 +200,7 @@ fun PreviewScreen(viewModel: GalleryViewModel, artistKey: String, packId: String
                 when {
                     items.isNotEmpty() -> {
                         HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 12.dp, beyondViewportPageCount = 1,
-                            key = { index -> items.getOrNull(index)?.id ?: index }) { page ->
+                            key = { index -> if (drawn != null) index else items.getOrNull(index)?.id ?: index }) { page ->
                             items.getOrNull(page)?.let { item ->
                                 val showReverse = showBack && item.backUri != null
                                 val turns = if (page == activePage) quarterTurns else 0
@@ -260,7 +264,7 @@ private fun Modifier.nightStage(accent: Color) = drawWithCache {
 
 @Composable
 private fun PreviewHeader(
-    item: Item?, back: Boolean, page: Int, total: Int, compact: Boolean, labelFits: Boolean,
+    item: Item?, tier: RarityStyle?, back: Boolean, page: Int, total: Int, compact: Boolean, labelFits: Boolean,
     onBack: () -> Unit, onFlip: () -> Unit, onRotate: () -> Unit,
 ) {
     Row(Modifier.widthIn(max = 900.dp).fillMaxWidth()
@@ -274,12 +278,11 @@ private fun PreviewHeader(
                 Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${page + 1} / $total", color = Color.White, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    val tier = rarityStyle(item.rarity)
                     if (tier != null) {
                         Spacer(Modifier.width(7.dp))
                         Row(Modifier.background(tier.light.copy(alpha = 0.15f), CircleShape)
                             .border(1.dp, tier.light.copy(alpha = 0.38f), CircleShape)
-                            .clearAndSetSemantics { contentDescription = item.rarity.orEmpty() }
+                            .clearAndSetSemantics { contentDescription = item.rarity ?: tier.code }
                             .padding(horizontal = 7.dp, vertical = 1.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(11.dp), tint = tier.light)
@@ -411,7 +414,7 @@ private fun CardImage(
             else angle.snapTo(turns * 90f)
         }
     }
-    val full = if (back) item.backUri ?: item.backMediumUri else item.uri ?: item.mediumUri
+    val full = if (back) item.backUri ?: item.backMediumUri ?: item.backSmallUri else item.uri ?: item.mediumUri ?: item.smallUri
     var attempt by remember(full) { mutableIntStateOf(0) }
     var failed by remember(full, attempt) { mutableStateOf(false) }
     val available = full == null || failed || imageState.isImageDisplayed
@@ -491,7 +494,7 @@ private fun NightIconButton(
 
 /** White status and navigation bar icons over the dark preview, restored on exit. */
 @Composable
-private fun LightSystemBars() {
+internal fun LightSystemBars() {
     val view = LocalView.current
     val dark = LocalGalleryDark.current
     DisposableEffect(view, dark) {

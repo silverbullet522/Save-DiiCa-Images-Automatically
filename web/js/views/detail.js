@@ -2,7 +2,7 @@
 import { KIND_LABELS, formatPublicDate, orderRarities, rarityTier } from "../catalog.js";
 import { galleryMotion } from "../motion.js";
 import {
-  artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
+  artwork, checkCircle, drawButton, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
 } from "../dom.js";
 import { startDownload, status } from "../download.js";
 import {
@@ -16,7 +16,7 @@ const SMALL_CARD_WIDTH = 159; // smallUri card fronts are 159 px wide
 export const gridImageUri = (item, tileWidthPx) =>
   (tileWidthPx <= SMALL_CARD_WIDTH * 1.25 ? item.smallUri : item.mediumUri) ?? item.smallUri ?? item.uri;
 
-export function detailView({ artistKey, packId, openCard }) {
+export function detailView({ artistKey, packId, openCard, openDraw }) {
   const missing = h("div", { class: "center-row" });
   const cover = artwork("cover detail-cover", "cards", false);
   const title = h("h1", { class: "detail-title" });
@@ -46,7 +46,8 @@ export function detailView({ artistKey, packId, openCard }) {
         h("hr"),
         h("h2", { class: "minor-title", text: "介绍" }),
         description, more)),
-    h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded),
+    h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded,
+      drawButton(() => openDraw(packId))),
     filters, grid, footer);
   const el = h("section", { class: "view detail" }, missing, body);
   const stopMotion = galleryMotion(el, grid);

@@ -86,6 +86,7 @@ import io.github.silverbullet522.diica.data.Item
 import io.github.silverbullet522.diica.data.KIND_LABELS
 import io.github.silverbullet522.diica.data.formatPublicDate
 import io.github.silverbullet522.diica.data.orderRarities
+import java.text.Normalizer
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 const val CARD_RATIO = 159f / 250f
@@ -104,10 +105,12 @@ internal enum class RarityStyle(val code: String, val ink: Color, val light: Col
     Normal("N", Color(0xFF415975), Color(0xFFB1CBEA)),
 }
 
-internal fun rarityStyle(name: String?): RarityStyle? = when (name?.trim()?.lowercase()) {
-    "リミテッド", "limited" -> RarityStyle.Limited
+internal fun rarityStyle(name: String?): RarityStyle? = when (
+    name?.let { Normalizer.normalize(it, Normalizer.Form.NFKC).trim().lowercase() }
+) {
+    "リミテッド", "limited", "l", "lim", "lr" -> RarityStyle.Limited
     "ウルトラレア", "ultra rare", "ur" -> RarityStyle.Ultra
-    "スーパーレア", "super rare", "sr" -> RarityStyle.Super
+    "スーパーレア", "super rare", "sr", "ssr" -> RarityStyle.Super
     "レア", "rare", "r" -> RarityStyle.Rare
     "ノーマル", "normal", "n" -> RarityStyle.Normal
     else -> null
@@ -124,6 +127,7 @@ fun DetailScreen(
     artistKey: String,
     packId: String,
     onBack: () -> Unit,
+    onDraw: () -> Unit,
     onPreview: (Item) -> Unit,
 ) {
     val pack = viewModel.pack(artistKey, packId)
@@ -209,7 +213,7 @@ fun DetailScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    PackHeader(pack, shown, state, Modifier.cardEntrance(0, gridState))
+                    PackHeader(pack, shown, state, onDraw, Modifier.cardEntrance(0, gridState))
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     CardsHeader(shown.itemCount, state, visible.size, filter,
@@ -246,7 +250,7 @@ private fun rememberTitleLines(items: List<Item>, width: Dp): Int {
 }
 
 @Composable
-private fun PackHeader(pack: Collection, shown: Collection, state: DetailState, modifier: Modifier) {
+private fun PackHeader(pack: Collection, shown: Collection, state: DetailState, onDraw: () -> Unit, modifier: Modifier) {
     val image = pack.previewUri ?: state.header?.coverUri
     var ready by remember(image) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -269,12 +273,12 @@ private fun PackHeader(pack: Collection, shown: Collection, state: DetailState, 
                 Row {
                     cover(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
                         .width(coverWidth))
-                    PackDescription(shown, state)
+                    PackDescription(shown, state, onDraw)
                 }
             } else {
                 Column {
                     cover(Modifier.padding(start = 7.dp, top = 7.dp, end = 7.dp).fillMaxWidth())
-                    PackDescription(shown, state)
+                    PackDescription(shown, state, onDraw)
                 }
             }
         }
@@ -282,7 +286,7 @@ private fun PackHeader(pack: Collection, shown: Collection, state: DetailState, 
 }
 
 @Composable
-private fun PackDescription(shown: Collection, state: DetailState) {
+private fun PackDescription(shown: Collection, state: DetailState, onDraw: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().background(Brush.linearGradient(
         listOf(colors.surface, colors.primaryContainer.copy(alpha = 0.32f),
@@ -307,6 +311,8 @@ private fun PackDescription(shown: Collection, state: DetailState) {
                 Text("${shown.itemCount} 张", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
         }
+        Spacer(Modifier.height(12.dp))
+        DrawEntry(onDraw, Modifier.fillMaxWidth())
         Canvas(Modifier.fillMaxWidth().height(26.dp)) {
             drawLine(colors.outline.copy(alpha = 0.42f), Offset(0f, center.y), Offset(size.width, center.y),
                 strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))

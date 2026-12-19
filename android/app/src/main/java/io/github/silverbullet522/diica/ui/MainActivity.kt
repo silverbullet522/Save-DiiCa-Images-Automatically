@@ -98,6 +98,9 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
     }
 
     val motion = LocalGalleryMotion.current
+    fun openDraw(artist: String, pack: String) {
+        navController.navigate("draw/${Uri.encode(artist)}/${Uri.encode(pack)}") { launchSingleTop = true }
+    }
     NavHost(navController, startDestination = "artists",
         enterTransition = {
             if (motion) fadeIn(tween(180)) + slideInHorizontally(tween(275)) { it / 12 } else EnterTransition.None
@@ -114,15 +117,23 @@ fun GalleryApp(viewModel: GalleryViewModel = viewModel()) {
         composable("packs/{key}") { entry ->
             val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
             PacksScreen(viewModel, actions, key, onBack = { navController.popBackStack() },
+                onDraw = { openDraw(key, it.id) },
                 onOpen = { navController.navigate("detail/${Uri.encode(key)}/${Uri.encode(it.id)}") })
         }
         composable("detail/{key}/{id}") { entry ->
             val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
             val id = Uri.decode(entry.arguments?.getString("id").orEmpty())
             DetailScreen(viewModel, actions, key, id, onBack = { navController.popBackStack() },
+                onDraw = { openDraw(key, id) },
                 onPreview = {
                     navController.navigate("preview/${Uri.encode(key)}/${Uri.encode(id)}/${Uri.encode(it.id)}")
                 })
+        }
+        composable("draw/{key}/{id}") { entry ->
+            DrawScreen(viewModel,
+                artistKey = Uri.decode(entry.arguments?.getString("key").orEmpty()),
+                packId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                onClose = { if (navController.currentBackStackEntry == entry) navController.popBackStack() })
         }
         composable("preview/{key}/{id}/{item}",
             enterTransition = {

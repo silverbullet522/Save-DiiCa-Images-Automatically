@@ -8,6 +8,7 @@ import { canPickFolder } from "./storage.js";
 import { preferenceChanged, refreshCatalog, state, subscribe } from "./state.js";
 import { artistsView } from "./views/artists.js";
 import { detailView } from "./views/detail.js";
+import { drawView } from "./views/draw.js";
 import { packsView } from "./views/packs.js";
 import { previewView } from "./views/preview.js";
 
@@ -33,6 +34,13 @@ function navigate(route, replace = false) {
     depth += 1;
     history.pushState({ depth }, "", hash);
   }
+  render();
+}
+
+// A transient overlay keeps the underlying pack list or filtered gallery and its scroll position.
+function openDraw(packId, slot = null) {
+  depth += 1;
+  history.pushState({ depth, drawPack: packId, slot }, "", location.href);
   render();
 }
 
@@ -157,6 +165,8 @@ function updateDock(view) {
 // ---- views -----------------------------------------------------------------------------
 const views = new Map();
 let shown = null;
+let draw = null;
+let drawTrigger = null;
 let preview = null;
 let previewTrigger = null;
 
@@ -189,11 +199,13 @@ function render() {
   const view = viewFor(key, () => {
     if (key === "artists") return artistsView({ open: (artist) => navigate({ artistKey: artist.key }) });
     if (key.startsWith("packs|")) {
-      return packsView({ artistKey: route.artistKey, openPack: (pack) => navigate({ artistKey: route.artistKey, packId: pack.id }) });
+      return packsView({ artistKey: route.artistKey, openDraw,
+        openPack: (pack) => navigate({ artistKey: route.artistKey, packId: pack.id }) });
     }
     return detailView({
       artistKey: route.artistKey,
       packId: route.packId,
+      openDraw,
       openCard: (item) => navigate({ ...route, itemId: item.id }),
     });
   });
@@ -210,7 +222,28 @@ function render() {
     if (view.trigger && view.el.contains(view.trigger)) view.trigger.focus({ preventScroll: true });
   }
 
-  const previewKey = route.itemId ? `${route.artistKey}|${route.packId}` : null;
+  const { drawPack, slot } = history.state ?? {};
+  const drawKey = route.artistKey && !route.itemId && drawPack ? `${route.artistKey}|${drawPack}` : null;
+  if (draw && draw.key !== drawKey) {
+    draw.destroy();
+    draw.el.remove();
+    draw = null;
+  }
+  if (drawKey && !draw) {
+    drawTrigger = document.activeElement;
+    draw = drawView({ artistKey: route.artistKey, packId: drawPack, close: back,
+      openResult: (id) => openDraw(drawPack, id) });
+    draw.key = drawKey;
+    document.body.append(draw.el);
+    draw.el.querySelector(".draw-close").focus({ preventScroll: true });
+  }
+  const resultItems = slot && draw?.slots.some((item) => item.id === slot) ? draw.slots : null;
+  // A forward entry may reference an old hand after a new draw or a reload. Return to its pool.
+  if (draw && slot && !resultItems) {
+    back();
+    return;
+  }
+  const previewKey = resultItems ? `draw|${drawKey}` : route.itemId ? `${route.artistKey}|${route.packId}` : null;
   if (preview && preview.key !== previewKey) {
     preview.destroy();
     preview.el.remove();
@@ -220,21 +253,29 @@ function render() {
     previewTrigger = document.activeElement;
     preview = previewView({
       artistKey: route.artistKey,
-      packId: route.packId,
-      itemId: route.itemId,
+      packId: resultItems ? drawPack : route.packId,
+      itemId: resultItems ? slot : route.itemId,
+      resultItems,
       close: back,
-      onItem: (itemId) => history.replaceState({ depth }, "", linkTo({ ...parse(location.hash), itemId })),
+      onItem: (itemId) => resultItems
+        ? history.replaceState({ depth, drawPack, slot: itemId }, "", location.href)
+        : history.replaceState({ depth }, "", linkTo({ ...parse(location.hash), itemId })),
     });
     preview.key = previewKey;
     document.body.append(preview.el);
     preview.el.querySelector("button").focus({ preventScroll: true });
   }
-  for (const content of [main, topbar, dock]) content.inert = !!preview;
+  if (draw) draw.el.inert = !!preview;
+  for (const content of [main, topbar, dock]) content.inert = !!(preview || draw);
   if (!preview && previewTrigger) {
     previewTrigger.focus({ preventScroll: true });
     previewTrigger = null;
   }
-  document.documentElement.classList.toggle("preview-open", !!preview);
+  if (!draw && drawTrigger) {
+    drawTrigger.focus({ preventScroll: true });
+    drawTrigger = null;
+  }
+  document.documentElement.classList.toggle("preview-open", !!(preview || draw));
   update();
 }
 
@@ -250,6 +291,7 @@ function update() {
   title.classList.toggle("brand", atRoot);
   document.title = atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;
   shown?.update();
+  draw?.update();
   preview?.update();
   updateDock(shown);
 }

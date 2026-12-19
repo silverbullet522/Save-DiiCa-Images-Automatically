@@ -56,14 +56,15 @@ const RARITY_ORDER = ["リミテッド", "Limited", "ウルトラレア", "Ultra
   "Super Rare", "レア", "Rare", "ノーマル", "Normal"];
 
 const TIERS = new Map([
-  ["リミテッド", "limited"], ["limited", "limited"], ["lr", "limited"],
+  ["リミテッド", "limited"], ["limited", "limited"], ["lr", "limited"], ["l", "limited"], ["lim", "limited"],
   ["ウルトラレア", "ultra"], ["ultra rare", "ultra"], ["ur", "ultra"],
   ["スーパーレア", "super"], ["super rare", "super"], ["sr", "super"], ["ssr", "super"],
   ["レア", "rare"], ["rare", "rare"], ["r", "rare"],
 ]);
 
 export function rarityTier(name) {
-  return TIERS.get(name?.normalize("NFKC").trim().toLowerCase()) ?? "normal";
+  if (typeof name !== "string") return "normal";
+  return TIERS.get(name.normalize("NFKC").trim().toLowerCase()) ?? "normal";
 }
 
 /** Distinct rarity names, rarest first; unknown names keep their first-seen order. */

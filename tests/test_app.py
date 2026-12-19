@@ -229,6 +229,8 @@ class CardInfoTests(unittest.TestCase):
         app.preview_quality_job = None
         app.preview_direction = 1
         app.stage = Mock()
+        app.view_generation = 0
+        app.image_failed = set()
         app.preview_side = "back"
         for name in ("preview_title", "preview_surface", "_preview_tags", "preview_flip_button"):
             setattr(app, name, Mock())

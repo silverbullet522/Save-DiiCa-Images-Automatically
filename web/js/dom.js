@@ -77,6 +77,11 @@ export function iconButton(name, label, onclick, extra = {}) {
   return h("button", { class: "icon-button", type: "button", title: label, "aria-label": label, onclick, ...extra }, icon(name));
 }
 
+export function drawButton(open, title = "") {
+  return h("button", { type: "button", class: "draw-launch", "aria-haspopup": "dialog", onclick: open,
+    "aria-label": title ? `模拟抽卡 · ${title}` : null }, icon("star"), "模拟抽卡");
+}
+
 /**
  * Keep parent's children in the order of items, reusing elements by key so images are not
  * reloaded: create(item) builds one, update(element, item) refreshes it.

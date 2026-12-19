@@ -3,14 +3,14 @@ import { formatPublicDate } from "../catalog.js";
 import { galleryMotion } from "../motion.js";
 import {
   artwork, checkCircle, favoriteButton, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
-  updateFavorite,
+  drawButton, updateFavorite,
 } from "../dom.js";
 import { startDownload, status } from "../download.js";
 import {
   artist as findArtist, clearSelectedPacks, packList, requestPacks, selectedPacks, state, toggleFavorite, togglePack,
 } from "../state.js";
 
-export function packsView({ artistKey, openPack }) {
+export function packsView({ artistKey, openPack, openDraw }) {
   const avatar = artwork("avatar large", "artists", false);
   const backdrop = h("div", { class: "artist-backdrop", "aria-hidden": "true" }, h("img", { alt: "", decoding: "async" }));
   const sleeve = h("div", { class: "sleeve", "aria-hidden": "true", hidden: true },
@@ -51,7 +51,7 @@ export function packsView({ artistKey, openPack }) {
           h("span", { class: "pack-meta" },
             h("span", { class: "pack-fact" }, icon("calendar"), h("span", { class: "pack-date" })),
             h("span", { class: "pack-fact" }, icon("cards"), h("span", { class: "pack-count" }))))),
-      check);
+      drawButton(() => openDraw(pack.id), pack.title), check);
   }
 
   function updateCard(element, pack) {

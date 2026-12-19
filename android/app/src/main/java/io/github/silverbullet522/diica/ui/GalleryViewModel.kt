@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.silverbullet522.diica.AppGraph
@@ -14,6 +15,7 @@ import io.github.silverbullet522.diica.data.Artist
 import io.github.silverbullet522.diica.data.ArtistRecord
 import io.github.silverbullet522.diica.data.Collection
 import io.github.silverbullet522.diica.data.Detail
+import io.github.silverbullet522.diica.data.DetailPage
 import io.github.silverbullet522.diica.data.DownloadException
 import io.github.silverbullet522.diica.data.Item
 import io.github.silverbullet522.diica.data.Sources
@@ -23,6 +25,7 @@ import io.github.silverbullet522.diica.data.itemMatches
 import io.github.silverbullet522.diica.download.DownloadCenter
 import io.github.silverbullet522.diica.download.DownloadJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Cards of one pack, loaded page by page with the API cursor. */
@@ -35,12 +38,46 @@ class DetailState {
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 
-    fun add(page: List<Item>) {
+    private fun add(page: List<Item>) {
         val positions = items.withIndex().associate { (index, item) -> item.id to index }
-        for (item in page) {
+        for (item in page.associateBy { it.id }.values) {
             val index = positions[item.id]
             if (index != null) items[index] = item else items += item
         }
+    }
+
+    internal suspend fun loadNext(fetch: suspend (String?, MutableSet<String>) -> DetailPage) {
+        if (loading || complete) return
+        loading = true
+        error = null
+        val seen = seenCursors.toMutableSet()
+        try {
+            val page = fetch(cursor, seen)
+            add(page.detail.items)
+            header = page.detail
+            cursor = page.nextCursor
+            seenCursors.clear()
+            seenCursors += seen
+            complete = page.nextCursor == null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DownloadException) {
+            error = e.message ?: "卡包读取失败"
+        } catch (e: Exception) {
+            error = "意外错误：${e.message ?: e}"
+        } finally {
+            loading = false
+        }
+    }
+
+    /** Join a page already being fetched by the gallery, then resume at its cursor.
+     * Only the screen that opened the pool owns the extra requests. Closing it cancels them. */
+    internal suspend fun prepareDraw(fetch: suspend (String?, MutableSet<String>) -> DetailPage): DrawPool? {
+        while (!complete) {
+            if (loading) snapshotFlow { loading }.first { !it } else loadNext(fetch)
+            if (error != null) return null
+        }
+        return DrawPool(items)
     }
 }
 
@@ -64,6 +101,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val notRequested = PackListState()
     private var catalogGeneration = 0
     private val details = HashMap<String, DetailState>()
+    private val draws = HashMap<String, DrawSession>()
 
     var artists by mutableStateOf<List<ArtistRecord>>(emptyList())
         private set
@@ -144,29 +182,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun requestNextPage(pack: Collection) {
         val state = detailState(pack.id)
         if (state.loading || state.complete) return
-        state.loading = true
-        state.error = null
-        val cursor = state.cursor
-        val seen = state.seenCursors.toMutableSet()
         viewModelScope.launch {
-            try {
-                val page = api.detailPage(pack, cursor, seen, limit = 24)
-                state.header = page.detail
-                state.cursor = page.nextCursor
-                state.seenCursors.clear()
-                state.seenCursors += seen
-                state.complete = page.nextCursor == null
-                state.add(page.detail.items)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: DownloadException) {
-                state.error = e.message
-            } catch (e: Exception) {
-                state.error = "意外错误：${e.message ?: e}"
-            } finally {
-                state.loading = false
-            }
+            state.loadNext { cursor, seen -> api.detailPage(pack, cursor, seen, limit = 24) }
         }
+    }
+
+    internal fun drawSession(packId: String) = draws.getOrPut(packId) { DrawSession() }
+
+    internal suspend fun prepareDraw(pack: Collection) = detailState(pack.id).prepareDraw { cursor, seen ->
+        api.detailPage(pack, cursor, seen, limit = 24)
     }
 
     fun visibleItems(packId: String): List<Item> {

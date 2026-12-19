@@ -683,6 +683,7 @@ class RoundedButton(tk.Canvas):
         # Fill, text, hovered fill and text, outline and hovered outline.
         return {
             "primary": (PRIMARY, WHITE, "#502ab7", WHITE, None, None),
+            "gold": ("#ffdc90", "#402046", "#ffebbb", "#402046", None, None),
             "soft": (colors.accent_tint, colors.accent_dark, colors.soft_hover, colors.accent_dark, None, None),
             "secondary": (colors.card, colors.ink, colors.hover, colors.ink, colors.outline, colors.outline_hover),
             "favorite": (colors.blush, colors.heart, colors.blush, colors.heart, None, colors.heart),
@@ -1272,6 +1273,8 @@ class ScrollableArea(tk.Frame):
 
 
 class DownloaderApp:
+    draw_window = None
+
     def __init__(self, root: tk.Tk) -> None:
         global UI_SCALE, colors
         self.preferences = Preferences.load(preferences_path())
@@ -1308,6 +1311,7 @@ class DownloaderApp:
         self.view = "artists"
         self.view_generation = 0
         self.detail_states: dict[str, DetailState] = {}
+        self.draw_pools = {}
         self.detail_cancel = threading.Event()
         self.detail_request_counter = 0
         self.selected_packs: dict[str, set[str]] = {}
@@ -1370,7 +1374,7 @@ class DownloaderApp:
         self.gallery_motion.enabled = motion_enabled()
         if self.stage:
             self.stage.motion.enabled = self.gallery_motion.enabled
-        if self.preferences.theme == "system" and self.modal is None:
+        if self.preferences.theme == "system" and self.modal is None and not self.draw_window:
             self._apply_theme()
         self.root.after(2500, self._follow_system)
 
@@ -1736,7 +1740,7 @@ class DownloaderApp:
         self.pack_fan = None
         pixels = self.scroll.pixels() if keep_pixels else self.scroll_positions.get(self._scroll_key(), 0)
         self.view_generation += 1
-        self.image_slots.clear()
+        self.image_slots = {k: slot for k, slot in self.image_slots.items() if k.startswith("modal:")}
         self.avatars: dict[str, tk.Canvas] = {}
         with self.image_lock:
             self.image_visible.clear()
@@ -2161,7 +2165,7 @@ class DownloaderApp:
         titles = [compact_title(pack.title, title_font, cover_width - px(2))
                   for pack in packs]
         lines = max((title.count("\n") + 1 for title in titles), default=1)
-        meta_height = max(linespace(9), px(26))
+        meta_height = max(RoundedButton.height_for(True), px(26))
         height = (2 * inset + cover_height + px(12) + lines * title_font.metrics("linespace")
                   + px(10) + meta_height)
         grid = self._grid(content, columns)
@@ -2194,10 +2198,22 @@ class DownloaderApp:
             button = self._selection_button(inner, pack.id in selected, toggle)
             holder["button"] = button
             button.overlay(image, px(7))
-            label(info, format_public_date(pack.published_at_ms), 9, fg=colors.muted).pack(side="left")
-            self._chip(info, f"{pack.item_count} 张", icon="stack").pack(side="right")
+            self._button(info, "模拟抽卡", lambda p=pack: self._open_draw(p),
+                         variant="soft", icon="spark", small=True).pack(side="right")
+            count = self._chip(info, f"{pack.item_count} 张", icon="stack")
+            date = format_public_date(pack.published_at_ms)
+            if measure_font(9).measure(date) + int(count.cget("width")) + px(134) > cover_width:
+                date = date.split(" ")[0]
+            label(info, date, 9, fg=colors.muted).pack(side="left")
+            count.pack(side="left", padx=px(8))
         self._update_actions()
         self.scroll.restore_pixels(pixels)
+
+    def _open_draw(self, pack: Collection) -> None:
+        if self.draw_window is not None or self.modal is not None:
+            return
+        from draw_window import DrawWindow
+        self.draw_window = DrawWindow(self, pack)
 
     def _fact(self, parent: tk.Widget, name: str, value: str) -> None:
         column = tk.Frame(parent, bg=colors.bg)
@@ -2230,7 +2246,12 @@ class DownloaderApp:
         info = tk.Frame(hero, bg=colors.bg)
         info.pack(side="left", fill="both", expand=True, padx=(gap, 0))
         wrap = max(px(240), content_width - hero_width - gap)
-        label(info, shown.artist, 10, True, fg=colors.accent).pack(anchor="w", pady=(0, px(4)))
+        heading = tk.Frame(info, bg=colors.bg)
+        heading.pack(fill="x", pady=(0, px(6)))
+        self._button(heading, "模拟抽卡", lambda: self._open_draw(pack), primary=True,
+                     icon="spark").pack(side="right")
+        label(heading, fit_text(shown.artist, measure_font(10, True), wrap - px(145)),
+              10, True, fg=colors.accent).pack(side="left")
         label(info, compact_title(shown.title, measure_font(18, True), wrap, max_lines=6),
               18, True, wraplength=wrap + px(8), justify="left",
               anchor="w").pack(anchor="w", fill="x")
@@ -2791,7 +2812,8 @@ class DownloaderApp:
         if self.modal is not None:
             self._set_preview_item(item)
             return
-        modal = tk.Toplevel(self.root)
+        parent = self.draw_window if self.draw_window is not None else self.root
+        modal = tk.Toplevel(parent)
         self.modal = modal
         modal.title(item.title)
         modal.configure(bg=NIGHT)
@@ -2800,12 +2822,12 @@ class DownloaderApp:
         window_height = min(px(860), screen_height - px(100))
         window_width = min(px(620), screen_width - px(100))
         self.root.update_idletasks()
-        x = max(0, self.root.winfo_rootx() + (self.root.winfo_width() - window_width) // 2)
-        y = max(0, self.root.winfo_rooty() + (self.root.winfo_height() - window_height) // 2)
+        x = max(0, parent.winfo_rootx() + (parent.winfo_width() - window_width) // 2)
+        y = max(0, parent.winfo_rooty() + (parent.winfo_height() - window_height) // 2)
         modal.geometry(f"{window_width}x{window_height}+{x}+{y}")
         modal.minsize(px(420), px(500))
         modal.resizable(True, True)
-        modal.transient(self.root)
+        modal.transient(parent)
         use_dark_title_bar(modal)
         set_title_bar_colors(modal, NIGHT, NIGHT_TEXT)
         modal.protocol("WM_DELETE_WINDOW", self._close_modal)
@@ -2900,7 +2922,7 @@ class DownloaderApp:
         self.preview_direction = 1
         self._set_preview_item(item)
 
-    def _set_preview_item(self, item: Item) -> None:
+    def _set_preview_item(self, item: Item, *, paging=False) -> None:
         if self.modal is None:
             return
         if self.preview_quality_job:
@@ -2908,7 +2930,7 @@ class DownloaderApp:
             self.preview_quality_job = None
         if self.preview_item_id is not None:
             if self.stage:
-                effect = ("flip" if item.id == self.preview_item_id else
+                effect = ("flip" if item.id == self.preview_item_id and not paging else
                           "next" if self.preview_direction > 0 else "prev")
                 self.stage.prepare(effect, reverse=self.preview_side == "front")
             self.image_slots.pop("modal:" + self.preview_item_id, None)
@@ -2920,6 +2942,7 @@ class DownloaderApp:
         back = self.preview_side == "back" and bool(item.back_uri)
         uri, smaller = preview_uris(item, back)
         key = "modal:" + item.id
+        self.image_failed.discard((self.view_generation, key))
         if uri not in self.image_cache:
             self._preview_begin(next((self.image_cache[u] for u in smaller if u in self.image_cache),
                                      None))
@@ -2943,9 +2966,14 @@ class DownloaderApp:
         label(self.preview_tags, meta, 9, fg=NIGHT_TEXT).pack(side="left")
 
     def _flip_preview(self) -> None:
-        if self.modal is None or self.collection is None or self.preview_item_id is None:
+        if self.modal is None or self.preview_item_id is None:
             return
-        item = self.detail_states[self.collection.id].items.get(self.preview_item_id)
+        if self.draw_window:
+            item = self.draw_window.hits[self.draw_window.cursor].item
+        elif self.collection:
+            item = self.detail_states[self.collection.id].items.get(self.preview_item_id)
+        else:
+            return
         if item is None or not item.back_uri:
             return
         self.preview_side = "back" if self.preview_side == "front" else "front"
@@ -2955,19 +2983,26 @@ class DownloaderApp:
         self._set_preview_item(item)
 
     def _update_preview_controls(self) -> None:
-        if self.modal is None or self.collection is None or self.preview_item_id is None:
+        if self.modal is None or self.preview_item_id is None:
             return
-        state = self.detail_states[self.collection.id]
-        items = [item.id for item in self._visible_items(state)]
-        if self.preview_item_id not in items:
+        if self.draw_window:
+            index = self.draw_window.cursor
+            total = len(self.draw_window.hits)
+            can_next = index + 1 < total
+        elif self.collection:
+            state = self.detail_states[self.collection.id]
+            items = [item.id for item in self._visible_items(state)]
+            if self.preview_item_id not in items:
+                return
+            index = items.index(self.preview_item_id)
+            can_next = index + 1 < len(items) or not state.complete
+            total = (len(items) if any(self._current_filter()) else
+                     state.header.collection.item_count if state.header else len(items))
+        else:
             return
-        index = items.index(self.preview_item_id)
         self.preview_prev_button.configure(state="normal" if index > 0 else "disabled")
-        can_next = index + 1 < len(items) or not state.complete
         self.preview_next_button.configure(
             state="normal" if can_next and not self.preview_pending_next else "disabled")
-        total = (len(items) if any(self._current_filter()) else
-                 state.header.collection.item_count if state.header else len(items))
         self.preview_counter.configure(text=f"{index + 1} / {total}")
         self.gallery_motion.cancel(self.preview_rail)
         start = self.preview_position
@@ -2980,6 +3015,15 @@ class DownloaderApp:
             self.gallery_motion.play(self.preview_rail, 260, slide)
 
     def _navigate_preview(self, direction: int) -> None:
+        if self.modal is not None and self.draw_window:
+            # Index by draw position. Two adjacent pulls may be the same card.
+            draw = self.draw_window
+            target = draw.cursor + direction
+            if 0 <= target < len(draw.hits):
+                draw.cursor = target
+                self.preview_direction = direction
+                self._set_preview_item(draw.hits[target].item, paging=True)
+            return
         if self.modal is None or self.collection is None or self.preview_item_id is None:
             return
         state = self.detail_states[self.collection.id]
@@ -3222,10 +3266,10 @@ class DownloaderApp:
             self.preview_drag = None
             if self.preview_fit_mode:
                 if self.stage.shift:
-                    origin = self.preview_item_id
+                    origin = self.draw_window.cursor if self.draw_window else self.preview_item_id
                     if abs(self.stage.shift) >= px(56):
                         self._navigate_preview(1 if self.stage.shift < 0 else -1)
-                    if origin == self.preview_item_id:
+                    if origin == (self.draw_window.cursor if self.draw_window else self.preview_item_id):
                         self.stage.snap_back()
                 return
             if self.preview_quality_job:
@@ -3259,6 +3303,9 @@ class DownloaderApp:
         self.modal.grab_release()
         self.modal.destroy()
         self.modal = None
+        if self.draw_window is not None:
+            self.draw_window.grab_set()
+            self.draw_window.focus_set()
         self.preview_item_id = None
         self.preview_pending_next = False
         self.preview_image_data = None
@@ -3471,6 +3518,8 @@ class DownloaderApp:
             self.image_queue.put(None)
         if self.modal:
             self._close_modal()
+        if self.draw_window is not None:
+            self.draw_window.close()
         self.root.destroy()
 
 

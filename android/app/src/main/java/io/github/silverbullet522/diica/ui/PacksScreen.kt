@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,6 +66,7 @@ fun PacksScreen(
     actions: AppActions,
     artistKey: String,
     onBack: () -> Unit,
+    onDraw: (Collection) -> Unit,
     onOpen: (Collection) -> Unit,
 ) {
     val artist = viewModel.artist(artistKey)
@@ -139,7 +139,7 @@ fun PacksScreen(
             }
             itemsIndexed(packs, key = { _, pack -> pack.id }) { index, pack ->
                 PackCard(pack, pack.id in selected, modifier = Modifier.cardEntrance(index + 1, gridState),
-                    reveal = index == 0, onOpen = { onOpen(pack) },
+                    reveal = index == 0, onOpen = { onOpen(pack) }, onDraw = { onDraw(pack) },
                     onToggle = { viewModel.togglePack(artistKey, pack.id) })
             }
         }
@@ -190,6 +190,7 @@ private fun PackCard(
     modifier: Modifier,
     reveal: Boolean,
     onOpen: () -> Unit,
+    onDraw: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -230,9 +231,7 @@ private fun PackCard(
                 Icon(Icons.Default.DateRange, "公开日期", Modifier.size(15.dp), tint = colors.onSurfaceVariant)
                 Text(formatPublicDate(pack.publishedAtMs), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onPrimaryContainer,
-                    modifier = Modifier.background(colors.primaryContainer, RoundedCornerShape(10.dp))
-                        .padding(4.dp).size(20.dp))
+                DrawEntry(onDraw, compact = true)
             }
         }
     }

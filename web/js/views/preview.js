@@ -19,7 +19,7 @@ export function previewMetrics(image, turns, viewport, scale = 1) {
   };
 }
 
-export function previewView({ artistKey, packId, itemId, close, onItem }) {
+export function previewView({ artistKey, packId, itemId, close, onItem, resultItems = null }) {
   let currentId = itemId;
   let showBack = false;
 
@@ -162,7 +162,10 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     resetGestures();
     shownKey = key;
     const request = ++imageRequest;
-    const tile = el.ownerDocument.querySelector(`.card-tile[data-key="${CSS.escape(String(item.id))}"] img`);
+    const keySelector = `[data-key="${CSS.escape(String(item.id))}"]`;
+    const tile = el.ownerDocument.querySelector(resultItems
+      ? `.draw-result${keySelector} .draw-photo img`
+      : `.card-tile${keySelector} img`);
     const placeholder = back ? item.backMediumUri ?? item.backSmallUri : tile?.currentSrc || item.mediumUri || item.smallUri;
     const original = (back ? item.backUri : item.uri) ?? placeholder;
     full = false;
@@ -237,7 +240,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   }
 
   // ---- paging --------------------------------------------------------------------------
-  const items = () => visibleItems(packId);
+  const items = () => resultItems ?? visibleItems(packId);
   const index = () => items().findIndex((item) => String(item.id) === String(currentId));
 
   function go(delta) {
@@ -415,7 +418,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     const back = showBack && !!item?.backUri;
     title.textContent = item?.title ?? "";
     const filter = filterOf(packId);
-    const total = filter.kind || filter.rarity ? all.length : detail.header?.collection.itemCount ?? all.length;
+    const total = resultItems || filter.kind || filter.rarity ? all.length : detail.header?.collection.itemCount ?? all.length;
     counter.textContent = item ? `${position + 1} / ${total}` : "";
     flipText.textContent = back ? "查看正面" : "查看背面";
     flip.disabled = !item?.backUri;

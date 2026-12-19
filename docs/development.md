@@ -75,6 +75,12 @@ python -m http.server 8765 -d web   # 打开 http://localhost:8765/
 - 图标由 `python tools/make_web_icons.py` 从 `01-flat-chibi.png` 生成。
 - 推送到 `main` 且 `web/` 有改动时，GitHub Actions（`.github/workflows/deploy-web.yml`）先运行测试，再发布到 GitHub Pages。仓库需在 Settings → Pages 把 Source 设为 “GitHub Actions”。
 
+## 模拟抽卡
+
+三端都用完整卡包按卡片 ID 去重后建池。抽卡前按现有档位计算概率，抽取时先选档、再选卡。修改权重或稀有度映射时，同步检查 Windows 的 `draw_pool.py`、网页的 `web/js/draw.js` 和 `web/js/catalog.js`、安卓的 `DrawPool.kt` 和 `DetailScreen.kt`。公开图鉴只提供卡片稀有度，模拟权重由本项目定义。
+
+Windows 用 `draw_window.py` 和 `draw_stage.py` 展示抽卡，`draw_art.py` 绘制卡背和舞台。网页的 `web/js/views/draw.js` 与安卓的 `DrawScreen.kt`、`DrawCard.kt` 使用预先导出的 WebP 卡背。动效开始前先确定整轮结果。测试时用超过一页的卡包，检查筛选后卡池完整、重复卡只在首次出现处标 NEW、跳过动效不重复计数、预览保留十连顺序。
+
 ## 动效验证
 
 三端的动画都只处理显示层。Windows 的 `gallery_motion.py` 用 Tk 定时器和 Pillow，网页的 `web/js/motion.js` 使用 Web Animations API，安卓的 `CardMotion.kt` 和 `PreviewMotion.kt` 使用 Compose。
