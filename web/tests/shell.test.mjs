@@ -14,6 +14,7 @@ test("service worker installs only application files and artwork, with no media 
   handlers.install({ waitUntil(promise) { installed = promise; } });
   await installed;
   assertTrue(shell.includes("js/sound.js"));
+  assertTrue(shell.includes("js/sound-design.js"));
   for (const path of shell) {
     assertTrue(path === "./" || /\.(?:html|css|js|webmanifest|png|webp)$/.test(path), path);
     statSync(new URL("../" + path, import.meta.url));

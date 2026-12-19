@@ -10,12 +10,51 @@ import os
 from pathlib import Path
 import sys
 import threading
+from typing import NamedTuple
 import wave
 
 _SOUNDS = Path(__file__).resolve().parent / "assets" / "sounds"
-_NAMES = frozenset(("deal", "n", "r", "sr", "ur", "limited", "complete"))
+_NAMES = frozenset(("deal", "n", "r", "sr", "ur", "limited", "complete", "charge", "spark"))
 _RATE = 24_000
 _FLAGS = 0x0004 | 0x0002 | 0x0001  # SND_MEMORY | SND_NODEFAULT | SND_ASYNC
+
+
+class Cue(NamedTuple):
+    delay: int
+    name: str
+    gain: float = 1.
+
+
+def reveal_cues(tiers: list[str], duration: int, split: float, complete: bool) -> list[Cue]:
+    """Place the accent at the midpoint of the solo or the first SR grid flip."""
+    best = next(t for t in ("limited", "ur", "sr", "r", "n") if t in tiers)
+    major = best in ("ur", "limited")
+    single = len(tiers) == 1
+    # In a ten-draw solo the rise starts almost immediately after the deal.
+    cues = [Cue(0, "deal", .38 if split else .75)]
+    if major:
+        peak = round(duration * (split or 1) * .38)
+        cues.extend([Cue(peak - 410, "charge", .72), Cue(peak, best, .83)])
+    if single and not major:
+        cues.append(Cue(round(duration * .425), best, .76 if best == "sr" else .7))
+    elif not single:
+        first = tiers.index(best)
+        for index, tier in enumerate(tiers):
+            flip = split + (1 - split) * (.3325 + index * .052)
+            time = round(duration * flip)
+            if major:
+                # The solo has already played. Even its own grid card gets a short shimmer.
+                cues.append(Cue(time, tier if tier in ("n", "r") else "spark", .32))
+            elif best == "sr" and index == first:
+                cues.append(Cue(time, "sr", .76))
+            else:
+                gain = .45 if tier == "sr" else .55
+                if best == "sr" and abs(index - first) * duration * .052 <= 320:
+                    gain = .28
+                cues.append(Cue(time, "spark" if tier == "sr" else tier, gain))
+    if complete:
+        cues.append(Cue(duration, "complete", .78))
+    return cues
 
 
 @lru_cache(maxsize=len(_NAMES))
@@ -32,7 +71,7 @@ def _clip(name: str) -> array:
 def _mix(cues) -> tuple[bytes, float]:
     """Sum overlapping tails in wide integers, then attenuate the entire round if needed."""
     mix = []
-    for delay, name in cues:
+    for delay, name, gain in cues:
         if name not in _NAMES or delay < 0:
             continue
         try:
@@ -44,7 +83,7 @@ def _mix(cues) -> tuple[bytes, float]:
         if end > len(mix):
             mix.extend([0] * (end - len(mix)))
         for i, sample in enumerate(samples, offset):
-            mix[i] += sample
+            mix[i] += round(sample * gain)
     if not mix:
         return b"", 0.
     peak = max(max(mix), -min(mix))
@@ -80,7 +119,7 @@ class DrawSound:
         self._round: threading.Event | None = None
         self._active = None
 
-    def play(self, cues: list[tuple[int, str]]) -> None:
+    def play(self, cues: list[Cue]) -> None:
         """Replace any pending or audible round. Times are relative milliseconds."""
         with self._lock:
             self._stop_locked()

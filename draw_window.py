@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, ImageTk
 from downloader import Cancelled, DownloadError, get_detail, get_preview_bytes
 from draw_archive import DrawArchive
 from draw_pool import DrawPool, NAMES
-from draw_sound import DrawSound
+from draw_sound import Cue, DrawSound
 from draw_stage import DrawStage, INK, LILAC, PALETTES
 from gallery_motion import motion_enabled
 from gallery_ui import (RoundedButton, decode_preview_image, fit_text, label, measure_font,
@@ -176,7 +176,7 @@ class DrawWindow(tk.Toplevel):
         self.app._save_preferences()
         self._sound_label()
         if prefs.draw_sound:
-            self._play([(0, "r")])
+            self._play([Cue(0, "r", .7)])
         else:
             self.sound.stop()
 
@@ -348,7 +348,10 @@ class DrawWindow(tk.Toplevel):
             self.after_cancel(self.wait_job)
             self.wait_job = None
         self.sound.stop()
-        self._play([(0, "complete" if self.scene.complete else self.scene.best.tier)])
+        if not self.scene.motion.enabled:
+            name = "complete" if self.scene.complete else self.scene.best.tier
+            gain = {"complete": .78, "ur": .83, "limited": .83}.get(name, .7)
+            self._play([Cue(0, name, gain)])
         self.scene.skip()
 
     def _settled(self):

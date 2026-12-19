@@ -20,6 +20,7 @@ const SHELL = [
   "js/naming.js",
   "js/preferences.js",
   "js/sound.js",
+  "js/sound-design.js",
   "js/state.js",
   "js/storage.js",
   "js/zip.js",

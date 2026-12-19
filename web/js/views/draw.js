@@ -1,7 +1,7 @@
 import { artwork, fill, h, icon, iconButton, setArtwork, spinner } from "../dom.js";
 import { buildPool, ownedCount, previewSlots } from "../draw.js";
 import { bookKey, readPool, saveRound, storageMessage } from "../draw-book.js";
-import { cueSheet, drawSound } from "../sound.js";
+import { cueSheet, drawSound, instantCues } from "../sound.js";
 import {
   artist, book, detailState, loadBook, pack, packList, preferenceChanged, refreshCatalog, rememberRound,
   requestNextPage, requestPacks, state,
@@ -222,23 +222,21 @@ export function drawView({ artistKey, packId, close, openResult, openSection }) 
     fill(content, h("div", { class: "draw-round" }, beam, heading, grid, text("draw-hint", "轻点卡片查看大图")));
     content.scrollTop = 0;
     controls("revealing");
-    if (!animate) finish(true);
-    else {
-      sound.play(cueSheet(results, firstTurn(count === 1), stagger));
+    if (!animate) {
+      sound.play(instantCues(results, completed));
+      finish();
+    } else {
+      const duration = 1850 + (count - 1) * stagger;
+      sound.play(cueSheet(results, firstTurn(count === 1), stagger, completed ? duration : null));
       skip.focus({ preventScroll: true });
-      timer = setTimeout(finish, 1850 + (count - 1) * stagger);
+      timer = setTimeout(finish, duration);
     }
   }
 
-  function finish(instant = false) {
+  function finish(interrupted = false) {
     if (screen.dataset.phase !== "revealing") return;
     clearTimeout(timer);
-    if (instant) sound.stop();
-    if (completed) sound.play([{ name: "complete" }]);
-    else if (instant) {
-      const best = pool.tiers.find(({ tier }) => results.some((pull) => pull.tier === tier));
-      sound.play([{ name: best.code.toLowerCase() }]);
-    }
+    if (interrupted) sound.stop();
     const gained = results.filter((entry) => entry.isNew).length;
     const headline = completed ? "恭喜集齐全套" : gained ? `新收录 ${gained} 张` : "抽卡结果";
     const grid = content.querySelector(".draw-grid");

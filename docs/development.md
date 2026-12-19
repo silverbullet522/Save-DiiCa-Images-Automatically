@@ -81,7 +81,12 @@ python -m http.server 8765 -d web   # 打开 http://localhost:8765/
 
 每次抽取先在一个事务中保存整轮结果和卡池信息，成功后才揭晓。用来源与卡包 ID 隔离进度，按卡片 ID 统计副本。Windows 的 `draw_log.py` 用 SQLite 保存抽取顺序和当时的卡名、稀有度，`draw_archive.py` 负责图鉴和历史。网页的 `web/js/draw-book.js` 使用 IndexedDB，安卓的 `DrawStore.kt` 使用应用私有的 SQLite 数据库。验证时覆盖重启、离线查阅、跨包切换和存储失败，确保没有漏记或重复计数。
 
-Windows 和安卓共用 `assets/sounds/` 的七个原创 WAV。运行 `python tools/generate_draw_sounds.py --demo` 可重新合成并在 `build/` 中生成试听文件。网页用 Web Audio 在内存里合成同一套旋律，避免第三方下载器捕获音频请求。修改后检查连续十连、跳过、关闭、静音和重启，确认首次访问、刷新和离线缓存均未发起音频文件请求。
+三端共用 `web/js/sound-design.js` 的合成器。网页用 Web Audio 按需在内存中生成声音，Windows 和安卓随安装包分发 `assets/sounds/` 中的九个 WAV。请用 Node.js 22.7 或更新版本执行以下命令。
+
+- `node tools/generate_draw_sounds.mjs --demo` 重新生成九个音效和 `build/draw-sounds-demo.wav` 试听文件。
+- `node tools/generate_draw_sounds.mjs --check` 只检查原生端音效与合成器输出是否一致。
+
+UR 和限定卡的蓄力音从主重音前 410 毫秒开始。检查连续十连、跳过、关闭、静音和重启，确保同一轮只播放一次最高稀有度的完整音效，首次访问、刷新和离线缓存均不发起音频文件请求。
 
 三端都用完整卡包按卡片 ID 去重后建池。抽卡前按现有档位计算概率，抽取时先选档、再选卡。修改权重或稀有度映射时，同步检查 Windows 的 `draw_pool.py`、网页的 `web/js/draw.js` 和 `web/js/catalog.js`、安卓的 `DrawPool.kt` 和 `DetailScreen.kt`。公开图鉴只提供卡片稀有度，模拟权重由本项目定义。
 

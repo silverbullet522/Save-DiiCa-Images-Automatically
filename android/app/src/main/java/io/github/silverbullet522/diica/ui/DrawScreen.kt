@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
@@ -142,7 +143,6 @@ internal fun DrawScreen(
     }
 
     val motion = LocalGalleryMotion.current
-    val prefs = LocalGalleryPreferences.current
     val audio = rememberDrawAudio()
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var batch by rememberSaveable { mutableLongStateOf(0L) }
@@ -169,29 +169,27 @@ internal fun DrawScreen(
     }
     LaunchedEffect(batch, motion, playing) {
         if (!playing) return@LaunchedEffect
-        val cards = session.results
+        val score = DrawScore(session.results, coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)
         if (motion) {
-            if (prefs.soundOn) audio.play("deal")
-            var heard = 0
-            reveal.animateTo(1f, tween(if (cards.size == 1) 1800 else 3100, easing = LinearEasing)) {
-                val visible = revealedCount(cards, value)
-                if (visible > heard && prefs.soundOn) audio.play(soundName(cards[visible - 1]))
-                heard = visible
+            score.advance(0f)?.let(audio::play)
+            reveal.animateTo(1f, tween(score.durationMillis, easing = LinearEasing)) {
+                if (playing) score.advance(value)?.let(audio::play)
             }
-        } else if (!completed && prefs.soundOn) {
-            val best = cards.minBy { (rarityStyle(it.rarity) ?: RarityStyle.Normal).ordinal }
-            audio.play(soundName(best))
+            if (playing && completed) audio.play(DrawScore.COMPLETE)
+        } else if (reveal.value == 0f) {
+            audio.play(score.instant(completed))
         }
-        if (completed && prefs.soundOn) audio.play("complete")
         playing = false
     }
 
     fun skip() {
-        if (playing && completed && prefs.soundOn) audio.play("complete")
+        audio.stop()
+        if (playing && completed) audio.play(DrawScore.COMPLETE)
         playing = false
     }
 
     fun back() {
+        if (!playing) audio.stop()
         when {
             preview >= 0 -> preview = -1
             playing -> skip()
@@ -201,12 +199,14 @@ internal fun DrawScreen(
         }
     }
     fun openPreview(cards: List<Item>, index: Int) {
+        audio.stop()
         previewCards = cards
         preview = index
     }
     fun draw(count: Int) {
         if (session.saving || (awaiting != 0L && !session.saveFailed) ||
             current == null || artist == null || shown == null) return
+        audio.stop()
         awaiting = session.total + count
         viewModel.saveDraw(artist, shown.copy(previewUri = shown.previewUri ?: detail.header?.coverUri), current, count)
     }
@@ -231,6 +231,7 @@ internal fun DrawScreen(
                 IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 DrawTabs(tab, Modifier.weight(1f)) { target ->
                     if (target != tab) {
+                        audio.stop()
                         playing = false
                         tab = target
                     }
@@ -279,7 +280,7 @@ internal fun DrawScreen(
                 tab == DrawTab.Album -> DrawAlbum(shown, current, session, ::openPreview)
                 else -> key(batch) {
                     DrawStage(shown, shown.previewUri ?: detail.header?.coverUri, current, session, hasResult, playing,
-                        progress, onOpen = { openPreview(session.results, it) }, onOdds = { batch = 0L }, footer)
+                        progress, onOpen = { openPreview(session.results, it) }, onOdds = { audio.stop(); batch = 0L }, footer)
                 }
             }
         }

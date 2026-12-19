@@ -3,6 +3,7 @@ package io.github.silverbullet522.diica.ui
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.SystemClock
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
 import androidx.compose.material3.Icon
@@ -17,7 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.silverbullet522.diica.data.Item
 
 private val speaker = materialIcon(name = "Speaker") {
     materialPath {
@@ -46,20 +46,31 @@ internal fun DrawSoundToggle(tint: Color = MaterialTheme.colorScheme.primary) {
 }
 
 /** Samples are short and decoded asynchronously. Losing audio must never interrupt a pull. */
-internal class DrawAudio(context: Context) {
+internal class DrawAudio(context: Context, private val enabled: () -> Boolean) {
     private val pool = runCatching {
         SoundPool.Builder().setMaxStreams(6).setAudioAttributes(AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             .build()
     }.getOrNull()
     private val ids = mutableMapOf<String, Int>()
-    private val streams = IntArray(6)
-    private var slot = 0
+    private val ready = mutableSetOf<Int>()
+    // A quiet tap may end while an earlier two-second impact is still sounding.
+    // Keep every handle for this round so stopping doesn't miss an older tail.
+    private val streams = mutableListOf<Int>()
+    private var pending: DrawCue? = null
+    private var deadline = 0L
     var active = false
 
     init {
         pool?.let { samples ->
-            for (name in listOf("deal", "n", "r", "sr", "ur", "limited", "complete")) {
+            samples.setOnLoadCompleteListener { _, id, status ->
+                if (status == 0) {
+                    ready += id
+                    val cue = pending
+                    if (cue != null && ids[cue.sample] == id && SystemClock.uptimeMillis() <= deadline) play(cue)
+                }
+            }
+            for (name in listOf("deal", "charge", "n", "r", "spark", "sr", "ur", "limited", "complete")) {
                 runCatching {
                     context.assets.openFd("$name.wav").use { ids[name] = samples.load(it, 1) }
                 }
@@ -67,21 +78,30 @@ internal class DrawAudio(context: Context) {
         }
     }
 
-    fun play(name: String, volume: Float = 0.64f) {
-        if (!active) return
-        val id = ids[name] ?: return
-        val stream = pool?.play(id, volume, volume, 1, 0, 1f) ?: return
-        streams[slot] = stream
-        slot = (slot + 1) % streams.size
+    fun play(cue: DrawCue) {
+        if (!active || !enabled()) return
+        val id = ids[cue.sample]?.takeIf { it > 0 } ?: return
+        pending = null
+        if (id !in ready) {
+            // A quick first tap can beat SoundPool's asynchronous decode. Accept only a fresh cue.
+            pending = cue
+            deadline = SystemClock.uptimeMillis() + if (cue.sample == "charge") 45L else 180L
+            return
+        }
+        val stream = pool?.play(id, cue.gain, cue.gain, cue.priority, 0, cue.rate) ?: return
+        if (stream > 0) streams += stream
     }
 
     fun stop() {
-        streams.filter { it > 0 }.forEach { pool?.stop(it) }
-        streams.fill(0)
+        pending = null
+        streams.forEach { pool?.stop(it) }
+        streams.clear()
     }
 
     fun close() {
         active = false
+        stop()
+        pool?.setOnLoadCompleteListener(null)
         pool?.release()
     }
 }
@@ -90,8 +110,8 @@ internal class DrawAudio(context: Context) {
 internal fun rememberDrawAudio(): DrawAudio {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val audio = remember(context, owner) { DrawAudio(context) }
     val prefs = LocalGalleryPreferences.current
+    val audio = remember(context, owner, prefs) { DrawAudio(context) { prefs.soundOn } }
     DisposableEffect(audio) {
         val observer = LifecycleEventObserver { _, _ ->
             audio.active = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -103,9 +123,3 @@ internal fun rememberDrawAudio(): DrawAudio {
     LaunchedEffect(prefs.soundOn) { if (!prefs.soundOn) audio.stop() }
     return audio
 }
-
-internal fun soundName(item: Item) = (rarityStyle(item.rarity) ?: RarityStyle.Normal).code.lowercase()
-
-/** Drive sounds from the visual reveal clock. Catch up to a slow frame with one cue, never a queue. */
-internal fun revealedCount(cards: List<Item>, progress: Float): Int =
-    cards.indices.count { progress >= revealStart(it, cards.size == 1) + revealDuration(cards.size == 1) / 2f }

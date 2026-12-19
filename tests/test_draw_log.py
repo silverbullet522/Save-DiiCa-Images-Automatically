@@ -119,9 +119,12 @@ class DrawLogTests(unittest.TestCase):
         play = Mock()
         stage.reveal(play)
         cues = play.call_args.args[0]
-        self.assertEqual(cues[0], (0, "deal"))
-        self.assertEqual([name for _, name in cues[1:-1]], ["limited"] * 11)
-        self.assertEqual(cues[-1], (stage.motion.play.call_args.args[1], "complete"))
+        duration = stage.motion.play.call_args.args[1]
+        self.assertEqual([cue.name for cue in cues],
+                         ["deal", "charge", "limited"] + ["spark"] * 10 + ["complete"])
+        self.assertEqual(cues[2].delay, round(duration * .44 * .38))
+        self.assertEqual(cues[2].delay - cues[1].delay, 410)
+        self.assertEqual(cues[-1].delay, duration)
         self.assertEqual(cues, sorted(cues))
 
     def test_cover_and_keyboard_open_the_selected_mode(self):

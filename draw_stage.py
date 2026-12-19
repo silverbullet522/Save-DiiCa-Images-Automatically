@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from draw_art import card_back, star_stage
 from draw_pool import Hit, NAMES
+from draw_sound import reveal_cues
 from gallery_motion import Animator, ease_out, foil, turn_face
 from gallery_ui import fit_text, measure_font, px, round_corners, ui_font
 
@@ -141,19 +142,7 @@ class DrawStage(tk.Canvas):
         duration = (1140 if len(self.hits) == 1 else 2100) + grade * 175
         if grade >= 3:
             duration += (grade - 2) * 460
-        # Align the chimes with each midpoint of the flips in redraw().
-        cues = [(0, "deal")]
-        split = self._spotlight_share()
-        if split:
-            cues.append((round(duration * split * .38), self.best.tier))
-        for index, hit in enumerate(self.hits):
-            t = .3325 + index * .052 if len(self.hits) > 1 else .425
-            if split:
-                t = split + (1 - split) * t
-            cues.append((round(duration * t), hit.tier))
-        if self.complete:
-            cues.append((duration, "complete"))
-        play(cues)
+        play(reveal_cues([hit.tier for hit in self.hits], duration, self._spotlight_share(), self.complete))
         self.motion.play("reveal", duration, self._step)
 
     def _spotlight_share(self):
