@@ -49,23 +49,32 @@ window.addEventListener("popstate", (event) => {
 
 // ---- top bar ---------------------------------------------------------------------------
 const main = document.getElementById("main");
+const topbar = document.getElementById("topbar");
 const backButton = iconButton("back", "返回", back);
 const logo = h("img", { class: "logo", src: "icons/icon-192.png", alt: "" });
 const title = h("span", { class: "topbar-title" });
 const installButton = iconButton("install", "安装应用", installApp, { hidden: true });
 const refreshButton = iconButton("refresh", "刷新列表", refreshCatalog);
 const saveButton = iconButton("folder", "保存位置", openSaveDialog);
-document.getElementById("topbar").append(h("div", { class: "topbar-inner" },
+refreshButton.classList.add("refresh");
+installButton.append(h("span", { text: "安装应用" }));
+saveButton.classList.add("save-location");
+saveButton.append(h("span", { text: "保存位置" }));
+topbar.append(h("div", { class: "topbar-inner" },
   backButton, logo, title, h("span", { class: "grow" }), installButton, refreshButton, saveButton));
 
 // ---- dock: selection actions and download progress --------------------------------------
 const dock = document.getElementById("dock");
 const selection = h("div", { class: "dock-selection" });
 const progressFill = h("span", { class: "progress-fill" });
-const progressBar = h("span", { class: "progress" }, progressFill);
+const progressBar = h("span", { class: "progress", role: "progressbar", "aria-label": "下载进度" }, progressFill);
 const statusText = h("span", { class: "status-text" });
 const statusCount = h("span", { class: "status-count" });
 const statusActions = h("span", { class: "status-actions" });
+const cancel = h("button", { class: "text-button", type: "button", text: "取消", onclick: cancelDownload });
+const failures = h("button", { class: "text-button", type: "button", text: "查看失败", onclick: openFailures });
+const dismiss = h("button", { class: "text-button", type: "button", text: "关闭", onclick: dismissDownload });
+statusActions.append(cancel, failures, dismiss);
 const statusRow = h("div", { class: "download-status" },
   progressBar, h("div", { class: "status-line" }, statusText, statusCount, statusActions));
 dock.append(h("div", { class: "dock-inner" }, selection, statusRow));
@@ -81,15 +90,17 @@ function updateDock(view) {
   if (status.message) {
     statusText.textContent = status.message;
     statusText.title = status.message;
-    statusCount.textContent = status.running && status.total > 0 ? `（${status.done}/${status.total}）` : "";
+    statusCount.textContent = status.running && status.total > 0 ? `${status.done} / ${status.total}` : "";
     progressBar.hidden = !status.running;
     progressBar.classList.toggle("indeterminate", status.running && status.total === 0);
-    progressFill.style.width = status.total > 0 ? `${Math.min(100, (status.done / status.total) * 100)}%` : "0%";
-    fill(statusActions,
-      status.running ? h("button", { class: "text-button", type: "button", text: "取消", onclick: cancelDownload }) : null,
-      !status.running && status.failures.length
-        ? h("button", { class: "text-button", type: "button", text: "查看失败", onclick: openFailures }) : null,
-      !status.running ? h("button", { class: "text-button", type: "button", text: "关闭", onclick: dismissDownload }) : null);
+    const percent = status.total > 0 ? Math.min(100, status.done / status.total * 100) : 0;
+    progressFill.style.width = `${percent}%`;
+    if (status.total > 0) progressBar.setAttribute("aria-valuenow", Math.round(percent));
+    else progressBar.removeAttribute("aria-valuenow");
+    cancel.hidden = !status.running;
+    failures.hidden = status.running || !status.failures.length;
+    dismiss.hidden = status.running;
+    statusRow.classList.toggle("finished", !status.running);
   }
   dock.hidden = selection.hidden && statusRow.hidden;
   document.documentElement.style.setProperty("--dock-height", `${dock.hidden ? 0 : dock.offsetHeight}px`);
@@ -99,6 +110,7 @@ function updateDock(view) {
 const views = new Map();
 let shown = null;
 let preview = null;
+let previewTrigger = null;
 
 function viewFor(key, make) {
   let view = views.get(key);
@@ -140,12 +152,14 @@ function render() {
   if (shown !== view) {
     if (shown && views.has(shown.key)) {
       shown.scrollY = window.scrollY;
+      shown.trigger = document.activeElement;
       shown.el.hidden = true;
     }
     view.el.hidden = false;
     shown = view;
     view.update();
     window.scrollTo(0, view.scrollY);
+    if (view.trigger && view.el.contains(view.trigger)) view.trigger.focus({ preventScroll: true });
   }
 
   const previewKey = route.itemId ? `${route.artistKey}|${route.packId}` : null;
@@ -155,6 +169,7 @@ function render() {
     preview = null;
   }
   if (previewKey && !preview) {
+    previewTrigger = document.activeElement;
     preview = previewView({
       artistKey: route.artistKey,
       packId: route.packId,
@@ -164,6 +179,12 @@ function render() {
     });
     preview.key = previewKey;
     document.body.append(preview.el);
+    preview.el.querySelector("button").focus({ preventScroll: true });
+  }
+  for (const content of [main, topbar, dock]) content.inert = !!preview;
+  if (!preview && previewTrigger) {
+    previewTrigger.focus({ preventScroll: true });
+    previewTrigger = null;
   }
   document.documentElement.classList.toggle("preview-open", !!preview);
   update();
@@ -175,6 +196,7 @@ function update() {
   backButton.hidden = atRoot;
   logo.hidden = !atRoot;
   refreshButton.hidden = !atRoot;
+  refreshButton.disabled = state.catalogLoading;
   title.textContent = atRoot ? "DiiCa 图鉴" : shown?.title() ?? "";
   title.classList.toggle("brand", atRoot);
   document.title = atRoot || !title.textContent ? "DiiCa 图鉴" : `${title.textContent} - DiiCa 图鉴`;
@@ -187,7 +209,7 @@ subscribe(update);
 
 // ---- dialogs ---------------------------------------------------------------------------
 function dialog(heading, ...content) {
-  const element = h("dialog", { class: "sheet" },
+  const element = h("dialog", { class: "sheet", "aria-label": heading },
     h("h2", { class: "dialog-title", text: heading }), ...content,
     h("form", { method: "dialog", class: "dialog-actions" }, h("button", { class: "button", text: "关闭" })));
   element.addEventListener("close", () => element.remove());

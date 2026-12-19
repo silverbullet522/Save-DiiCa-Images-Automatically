@@ -1,4 +1,4 @@
-// Keeps the app's own files for offline starts. API answers and images are never cached:
+// Keeps the app's own files for offline starts. API answers and remote artist images are never cached:
 // the network is always asked first, so updates and new packs show up straight away.
 const CACHE = "diica-__BUILD__";
 const SHELL = [
@@ -21,6 +21,7 @@ const SHELL = [
   "js/views/detail.js",
   "js/views/packs.js",
   "js/views/preview.js",
+  "icons/collection-stage.webp",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/maskable-512.png",

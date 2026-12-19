@@ -23,6 +23,14 @@ export function orderArtists(artists) {
     rank(a) - rank(b) || (rank(a) < 3 ? 0 : compareText(a.name.toLowerCase(), b.name.toLowerCase())));
 }
 
+// Accept either keyboard width and names entered with or without spaces.
+const searchText = (value) => value.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
+
+export function filterArtists(artists, query) {
+  const term = searchText(query);
+  return term ? artists.filter(({ name }) => searchText(name).includes(term)) : artists;
+}
+
 /** Newest public date first; undated packs last. */
 export function sortPacks(packs) {
   return [...packs].sort((a, b) =>

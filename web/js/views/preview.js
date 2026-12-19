@@ -1,11 +1,22 @@
 // 预览: one card at full size over the pack, with zoom, paging and the card back.
 import { KIND_LABELS } from "../catalog.js";
-import { h, iconButton, spinner } from "../dom.js";
+import { h, icon, iconButton, spinner } from "../dom.js";
 import {
-  artist as findArtist, detailState, filterOf, pack as findPack, packList, requestNextPage, requestPacks, visibleItems,
+  artist as findArtist, detailState, filterOf, pack as findPack, packList, requestNextPage, requestPacks, state, visibleItems,
 } from "../state.js";
 
 const ZOOM_STEP = 1.25;
+
+/** Fit and pan use the axes on screen. Odd quarter turns swap the original dimensions. */
+export function previewMetrics(image, turns, viewport, scale = 1) {
+  const w = turns % 2 ? image.h : image.w;
+  const h = turns % 2 ? image.w : image.h;
+  return {
+    fit: Math.min(viewport.width / w, viewport.height / h),
+    limitX: Math.max(0, (w * scale - viewport.width) / 2),
+    limitY: Math.max(0, (h * scale - viewport.height) / 2),
+  };
+}
 
 export function previewView({ artistKey, packId, itemId, close, onItem }) {
   let currentId = itemId;
@@ -13,18 +24,29 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
 
   const image = h("img", { class: "preview-image", alt: "", draggable: "false" });
   const busy = spinner();
-  const stage = h("div", { class: "preview-stage" }, image, busy);
+  const unavailable = h("p", { class: "preview-unavailable", role: "status", text: "暂时无法预览，请返回卡包查看。", hidden: true });
+  const stage = h("div", { class: "preview-stage" }, image, busy, unavailable);
   const title = h("div", { class: "preview-title" });
   const meta = h("div", { class: "preview-meta" });
+  const retry = h("button", { class: "button night", type: "button", hidden: true, onclick: () => {
+    const item = items()[index()];
+    if (item) show(item, true);
+    update();
+  } }, icon("refresh"), "重试");
+  const rotateButton = iconButton("rotate", "顺时针旋转 90°", rotate, {
+    class: "icon-button night", title: "顺时针旋转 90°（R）", "aria-keyshortcuts": "R", disabled: true,
+  });
   const top = h("div", { class: "preview-top" },
-    iconButton("back", "返回", () => close(), { class: "icon-button night" }), h("div", { class: "preview-text" }, title, meta));
+    iconButton("back", "返回", () => close(), { class: "icon-button night" }),
+    h("div", { class: "preview-text" }, title, meta), retry, rotateButton);
   const fit = iconButton("fit", "适应屏幕", () => setFit(), { class: "icon-button night" });
   const zoomOut = iconButton("minus", "缩小", () => zoomBy(1 / ZOOM_STEP), { class: "icon-button night" });
   const percent = h("span", { class: "zoom-percent", text: "—" });
   const zoomIn = iconButton("plus", "放大", () => zoomBy(ZOOM_STEP), { class: "icon-button night" });
   const previous = iconButton("left", "上一张", () => go(-1), { class: "icon-button night" });
   const counter = h("span", { class: "preview-counter" });
-  const flip = h("button", { class: "button night", type: "button", onclick: () => toggleBack() });
+  const flipText = h("span");
+  const flip = h("button", { class: "button night", type: "button", onclick: () => toggleBack() }, icon("flip"), flipText);
   const next = iconButton("right", "下一张", () => go(1), { class: "icon-button night" });
   const bottom = h("div", { class: "preview-bottom" },
     h("div", { class: "zoom-bar" }, fit, zoomOut, percent, zoomIn),
@@ -35,7 +57,9 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   let natural = null; // { w, h } of the image shown
   let full = false; // the original (not the grid image) is shown
   let scale = 1, x = 0, y = 0, atFit = true;
+  let turns = 0;
   let shownKey = "";
+  let imageRequest = 0;
 
   function area() {
     const rect = stage.getBoundingClientRect();
@@ -46,17 +70,11 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     return { width, height, cx: rect.width / 2, cy: topInset + height / 2 };
   }
 
-  const fitScale = () => {
-    if (!natural) return 1;
-    const { width, height } = area();
-    return Math.min(width / natural.w, height / natural.h);
-  };
+  const fitScale = () => natural ? previewMetrics(natural, turns, area()).fit : 1;
   const maxScale = () => Math.max(fitScale() * 4, 2);
 
   function clamp() {
-    const { width, height } = area();
-    const limitX = Math.max(0, (natural.w * scale - width) / 2);
-    const limitY = Math.max(0, (natural.h * scale - height) / 2);
+    const { limitX, limitY } = previewMetrics(natural, turns, area(), scale);
     x = Math.min(limitX, Math.max(-limitX, x));
     y = Math.min(limitY, Math.max(-limitY, y));
   }
@@ -66,9 +84,11 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     const { cx, cy } = area();
     image.style.width = `${natural.w}px`;
     image.style.height = `${natural.h}px`;
-    image.style.transform = `translate(${cx + x + offsetX - (natural.w * scale) / 2}px, ${cy + y - (natural.h * scale) / 2}px) scale(${scale})`;
+    // Center the original around its origin first, then rotate it. Gestures stay in screen coordinates.
+    image.style.transform = `translate(${cx + x + offsetX}px, ${cy + y}px) rotate(${turns * 90}deg) scale(${scale}) translate(-50%, -50%)`;
     percent.textContent = full ? `${Math.round(scale * 100)}%` : "—";
-    for (const button of [fit, zoomOut, zoomIn]) button.disabled = !full;
+    fit.disabled = zoomOut.disabled = !full || atFit;
+    zoomIn.disabled = !full || scale >= maxScale();
   }
 
   function setFit() {
@@ -77,6 +97,13 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     y = 0;
     atFit = true;
     render();
+  }
+
+  function rotate() {
+    if (!natural) return;
+    turns = (turns + 1) % 4;
+    resetGestures();
+    setFit();
   }
 
   /** Zoom to target around a point of the stage (its centre by default). */
@@ -98,25 +125,32 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
 
   const zoomBy = (factor, px, py) => zoomTo(scale * factor, px, py);
 
-  function show(item) {
+  function show(item, forceReload = false) {
     const back = showBack && !!item.backUri;
     const key = `${item.id}:${back}`;
-    if (key === shownKey) return;
+    if (key === shownKey && !forceReload) return;
+    if (key !== shownKey) turns = 0;
+    resetGestures();
     shownKey = key;
+    const request = ++imageRequest;
     const tile = el.ownerDocument.querySelector(`.card-tile[data-key="${CSS.escape(String(item.id))}"] img`);
     const placeholder = back ? item.backMediumUri ?? item.backSmallUri : tile?.currentSrc || item.mediumUri || item.smallUri;
-    const original = back ? item.backUri ?? item.backMediumUri : item.uri ?? item.mediumUri;
+    const original = (back ? item.backUri : item.uri) ?? placeholder;
     full = false;
     natural = null;
+    percent.textContent = "—";
+    rotateButton.disabled = fit.disabled = zoomOut.disabled = zoomIn.disabled = true;
+    retry.hidden = true;
     busy.hidden = false;
     image.alt = item.title;
     image.style.visibility = "hidden";
     const reveal = (source, isFull) => {
-      if (shownKey !== key) return;
+      if (imageRequest !== request) return;
       natural = { w: source.naturalWidth || 1, h: source.naturalHeight || 1 };
       full = isFull;
       image.src = source.src;
       image.style.visibility = "visible";
+      rotateButton.disabled = false;
       if (isFull) busy.hidden = true;
       setFit();
     };
@@ -131,9 +165,14 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     loader.decoding = "async";
     loader.onload = () => reveal(loader, true);
     loader.onerror = () => {
-      if (shownKey === key) busy.hidden = true;
+      if (imageRequest !== request) return;
+      busy.hidden = false;
+      retry.hidden = false;
+      meta.textContent = "原图加载失败";
+      if (natural) setFit();
     };
-    loader.src = original;
+    if (original) loader.src = original;
+    else loader.onerror();
   }
 
   // ---- paging --------------------------------------------------------------------------
@@ -156,6 +195,7 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   }
 
   function toggleBack() {
+    if (flip.disabled) return;
     showBack = !showBack;
     update();
   }
@@ -164,6 +204,12 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
   const pointers = new Map();
   let gesture = null;
   let lastTap = 0;
+
+  function resetGestures() {
+    pointers.clear();
+    gesture = null;
+    lastTap = 0;
+  }
 
   stage.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -262,6 +308,9 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     else if (event.key === "-") zoomBy(1 / ZOOM_STEP);
     else if (event.key === "0") setFit();
     else if (event.key === "b" || event.key === "B") toggleBack();
+    else if (event.key === "r" || event.key === "R") {
+      if (!event.repeat) rotate();
+    }
     else return;
     event.preventDefault();
   };
@@ -298,25 +347,30 @@ export function previewView({ artistKey, packId, itemId, close, onItem }) {
     const item = all[position];
     const back = showBack && !!item?.backUri;
     title.textContent = item?.title ?? "";
-    meta.textContent = [item?.rarity, KIND_LABELS[item?.kind], back ? "背面" : null].filter(Boolean).join(" · ");
     const filter = filterOf(packId);
     const total = filter.kind || filter.rarity ? all.length : detail.header?.collection.itemCount ?? all.length;
     counter.textContent = item ? `${position + 1} / ${total}` : "";
-    flip.textContent = back ? "查看正面" : "查看背面";
+    flipText.textContent = back ? "查看正面" : "查看背面";
     flip.disabled = !item?.backUri;
     previous.disabled = position <= 0;
-    next.disabled = !(position + 1 < all.length || (!detail.complete && !detail.loading));
+    next.disabled = !item || !(position + 1 < all.length || (!detail.complete && !detail.loading));
     if (item) {
+      unavailable.hidden = true;
       show(item);
+      if (retry.hidden) meta.textContent = [item.rarity, KIND_LABELS[item.kind], back ? "背面" : null].filter(Boolean).join(" · ");
       for (const neighbour of [all[position - 1], all[position + 1]]) {
         if (neighbour?.mediumUri) new Image().src = neighbour.mediumUri;
       }
     } else {
-      busy.hidden = false;
+      fit.disabled = zoomOut.disabled = zoomIn.disabled = true;
+      const missing = !collection && !state.catalogLoading && (!!list.packs || !findArtist(artistKey));
+      busy.hidden = !!(missing || list.error || detail.complete || detail.error);
+      unavailable.hidden = !busy.hidden;
     }
   }
 
   function destroy() {
+    imageRequest++;
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", onResize);
   }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,15 +25,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +56,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import io.github.silverbullet522.diica.R
 import io.github.silverbullet522.diica.data.Collection
 import io.github.silverbullet522.diica.data.Item
 import io.github.silverbullet522.diica.data.KIND_LABELS
@@ -120,7 +130,7 @@ fun DetailScreen(
 
     val shown = state.header?.collection ?: pack
     Scaffold(
-        topBar = { AppTopBar(shown?.title ?: "", onBack = onBack, onSaveLocation = actions.showSaveLocation) },
+        topBar = { AppTopBar(shown?.title ?: "卡包详情", onBack = onBack, onSaveLocation = actions.showSaveLocation) },
         bottomBar = {
             Column {
                 DownloadPanel(status, viewModel::cancelDownload, viewModel::dismissDownload)
@@ -157,6 +167,7 @@ fun DetailScreen(
             val columns = maxOf(1, ((maxWidth - GRID_PADDING * 2 + GRID_GAP) / (TILE_MIN + GRID_GAP)).toInt())
             val tileWidth: Dp = (maxWidth - GRID_PADDING * 2 - GRID_GAP * (columns - 1)) / columns
             val tilePx = with(LocalDensity.current) { tileWidth.roundToPx() }
+            val compact = tileWidth < 134.dp * LocalDensity.current.fontScale
             val titleLines = rememberTitleLines(state.items, tileWidth - TILE_PADDING * 2)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
@@ -174,7 +185,7 @@ fun DetailScreen(
                         onFilter = { viewModel.filters[packId] = it })
                 }
                 items(visible, key = { it.id }) { item ->
-                    CardTile(item, item.id in selected, gridImageUri(item, tilePx), titleLines,
+                    CardTile(item, item.id in selected, gridImageUri(item, tilePx), titleLines, compact,
                         onOpen = { onPreview(item) }, onToggle = { viewModel.toggleItem(packId, item.id) })
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -190,7 +201,7 @@ fun DetailScreen(
 @Composable
 private fun rememberTitleLines(items: List<Item>, width: Dp): Int {
     val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.bodySmall
+    val style = MaterialTheme.typography.labelMedium
     val widthPx = with(LocalDensity.current) { width.roundToPx() }.coerceAtLeast(1)
     return remember(items.size, widthPx, style) {
         items.maxOfOrNull {
@@ -201,21 +212,40 @@ private fun rememberTitleLines(items: List<Item>, width: Dp): Int {
 
 @Composable
 private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) {
-    Column(Modifier.padding(bottom = 8.dp)) {
-        AsyncImage(
-            model = pack.previewUri ?: state.header?.coverUri,
-            contentDescription = shown.title,
-            contentScale = ContentScale.Crop,
-            // On tablets the cover stays a comfortable size instead of filling the width.
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().aspectRatio(COVER_RATIO)
-                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(shown.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    Surface(shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cover: @Composable (Modifier) -> Unit = { modifier ->
+                AsyncImage(
+                    model = pack.previewUri ?: state.header?.coverUri, contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = modifier.aspectRatio(COVER_RATIO).background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+            }
+            if (maxWidth >= 620.dp) {
+                val coverWidth = minOf(520.dp, maxWidth * 0.45f)
+                Row {
+                    cover(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp)
+                        .width(coverWidth).clip(RoundedCornerShape(14.dp)))
+                    PackDescription(shown, state)
+                }
+            } else {
+                Column {
+                    cover(Modifier.fillMaxWidth())
+                    PackDescription(shown, state)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackDescription(shown: Collection, state: DetailState) {
+    Column(Modifier.padding(16.dp)) {
+        Text(shown.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Row {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Fact("公开日期", formatPublicDate(shown.publishedAtMs))
-            Spacer(Modifier.width(32.dp))
             Fact("卡片", "${shown.itemCount} 张")
         }
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -236,7 +266,8 @@ private fun PackHeader(pack: Collection, shown: Collection, state: DetailState) 
 private fun Fact(name: String, value: String) {
     Column {
         Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -256,11 +287,14 @@ private fun ExpandableText(text: String) {
 @Composable
 private fun CardsHeader(itemCount: Int, state: DetailState, visibleCount: Int, filter: Filter, onFilter: (Filter) -> Unit) {
     Column(Modifier.padding(top = 4.dp, bottom = 4.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("卡片", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_glint), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(6.dp))
+            Text("卡片", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(10.dp))
             val loaded = "已加载 ${state.items.size} / $itemCount 张"
-            Text(if (filter.active) "显示 $visibleCount 张 · $loaded" else loaded, Modifier.padding(bottom = 2.dp),
+            Text(if (filter.active) "显示 $visibleCount 张 · $loaded" else loaded,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val kinds = KIND_LABELS.keys.filter { kind -> state.items.any { it.kind == kind } }
@@ -287,22 +321,27 @@ private fun FilterRow(
     onSelect: (String?) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(44.dp))
-        for (option in options) {
-            FilterChip(
-                selected = option == current,
-                onClick = { onSelect(option) },
-                label = { Text(if (option == null) "全部" else label(option)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            )
+            modifier = Modifier.widthIn(min = 44.dp))
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in options) {
+                FilterChip(
+                    selected = option == current,
+                    onClick = { onSelect(option) },
+                    shape = CircleShape,
+                    border = if (option == current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    label = { Text(if (option == null) "全部" else label(option)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                )
+            }
         }
     }
 }
@@ -313,15 +352,16 @@ private fun CardTile(
     selected: Boolean,
     imageUri: String?,
     titleLines: Int,
+    compact: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
     Card(
         onClick = onOpen,
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = if (selected) BorderStroke(2.dp, Palette.Pink) else null,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (selected) BorderStroke(2.dp, Palette.Pink) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(TILE_PADDING)) {
             Box {
@@ -330,19 +370,29 @@ private fun CardTile(
                     model = remember(imageUri) {
                         ImageRequest.Builder(context).data(imageUri).memoryCacheKey(imageUri).build()
                     },
-                    contentDescription = item.title,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().aspectRatio(CARD_RATIO)
-                        .clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                        .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                 )
-                CheckCircle(selected, onToggle, Modifier.align(Alignment.TopStart), overlay = true)
+                CheckCircle(selected, item.title, onToggle, Modifier.align(Alignment.TopEnd))
             }
-            Text(item.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+            Text(item.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium,
                 minLines = titleLines, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 4.dp).height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(item.rarity ?: "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                KIND_LABELS[item.kind]?.let { TypeChip(it) }
+                    color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                KIND_LABELS[item.kind]?.let { label ->
+                    val icon = Modifier.size(18.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer).padding(2.dp)
+                    val tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    when {
+                        !compact -> TypeChip(label)
+                        item.kind == "audio" -> Icon(painterResource(R.drawable.ic_audio), label, icon, tint)
+                        else -> Icon(Icons.Default.PlayArrow, label, icon, tint)
+                    }
+                }
             }
         }
     }

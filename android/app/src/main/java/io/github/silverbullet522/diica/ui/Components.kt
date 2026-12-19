@@ -2,13 +2,16 @@ package io.github.silverbullet522.diica.ui
 
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,45 +20,47 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,29 +74,26 @@ import io.github.silverbullet522.diica.download.ROOT_FOLDER
  * overlay draws a translucent backing and white ring so it reads on top of artwork.
  */
 @Composable
-fun CheckCircle(selected: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, overlay: Boolean = false) {
-    val outline = if (overlay) Color.White else MaterialTheme.colorScheme.outline
-    val fill = if (overlay) Color.Black.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+fun CheckCircle(selected: Boolean, title: String, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Checkbox, onClickLabel = if (selected) "取消选择" else "选择下载", onClick = onToggle),
+            .semantics { contentDescription = "选择下载 $title" }
+            .toggleable(selected, role = Role.Checkbox) { onToggle() },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(22.dp)) {
+        Canvas(Modifier.size(24.dp)) {
             val radius = size.minDimension / 2
+            drawCircle(if (selected) Palette.Pink else Palette.Night.copy(alpha = 0.36f), radius)
+            drawCircle(Color.White, radius - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
             if (selected) {
-                drawCircle(Palette.Pink, radius)
                 val path = Path().apply {
                     moveTo(size.width * 0.29f, size.height * 0.51f)
                     lineTo(size.width * 0.45f, size.height * 0.67f)
                     lineTo(size.width * 0.73f, size.height * 0.36f)
                 }
                 drawPath(path, Palette.Ink, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            } else {
-                drawCircle(fill, radius)
-                drawCircle(outline, radius - 0.75.dp.toPx(), style = Stroke((if (overlay) 2.dp else 1.5.dp).toPx()))
             }
         }
     }
@@ -108,11 +110,14 @@ fun TypeChip(text: String) {
 /** A circular avatar with the first letter showing until (or unless) the image loads. */
 @Composable
 fun ArtistAvatar(name: String, uri: String?, modifier: Modifier = Modifier) {
-    Box(modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-        Text(name.take(1), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary,
+    val ring = Brush.linearGradient(listOf(Palette.Lavender, Palette.Pink, Palette.Mint))
+    Box(modifier.border(2.dp, ring, CircleShape).padding(5.dp)
+        .clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center) {
+        Text(name.take(1), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
             fontWeight = FontWeight.SemiBold)
         if (uri != null) {
-            AsyncImage(model = uri, contentDescription = name, contentScale = ContentScale.Crop,
+            AsyncImage(model = uri, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize())
         }
     }
@@ -127,11 +132,11 @@ fun NoticeCard(message: String, onRetry: (() -> Unit)?, alert: Boolean = true, m
     ) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (alert) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.AlertDot))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error))
                 Spacer(Modifier.width(12.dp))
             }
             Text(message, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer)
+                color = if (alert) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant)
             if (onRetry != null) TextButton(onClick = onRetry) { Text("重试") }
         }
     }
@@ -146,17 +151,17 @@ fun AppTopBar(
     onRefresh: (() -> Unit)? = null,
     showLogo: Boolean = false,
 ) {
-    var menu by remember { mutableStateOf(false) }
     TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (showLogo) {
                     Image(painterResource(R.drawable.app_logo), contentDescription = null,
-                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)))
                     Spacer(Modifier.width(10.dp))
                 }
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                    color = if (showLogo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
+                    style = if (showLogo) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
             }
         },
         navigationIcon = {
@@ -165,10 +170,12 @@ fun AppTopBar(
             }
         },
         actions = {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (onRefresh != null) DropdownMenuItem(text = { Text("刷新列表") }, onClick = { menu = false; onRefresh() })
-                DropdownMenuItem(text = { Text("保存位置") }, onClick = { menu = false; onSaveLocation() })
+            if (onRefresh != null) IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新列表")
+            }
+            IconButton(onClick = onSaveLocation) {
+                Icon(painterResource(R.drawable.ic_gallery_folder), contentDescription = "保存位置",
+                    tint = MaterialTheme.colorScheme.primary)
             }
         },
     )
@@ -178,30 +185,33 @@ fun AppTopBar(
 @Composable
 fun DownloadPanel(status: DownloadStatus, onCancel: () -> Unit, onDismiss: () -> Unit) {
     if (!status.running && status.summary == null) return
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    if (status.running) {
-                        val fraction = if (status.total > 0) status.done.toFloat() / status.total else 0f
-                        LinearProgressIndicator(progress = { fraction }, color = Palette.Cyan,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape))
-                        Spacer(Modifier.height(6.dp))
-                        Row {
-                            Text(status.message, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (status.total > 0) Text("（${status.done}/${status.total}）", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        Text(status.summary ?: "", style = MaterialTheme.typography.bodyMedium)
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth().padding(10.dp), shape = RoundedCornerShape(18.dp),
+        color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 4.dp) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_stat_download), null, tint = colors.primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                if (status.running) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(status.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (status.total > 0) Text("${status.done} / ${status.total}", Modifier.padding(start = 6.dp),
+                            style = MaterialTheme.typography.labelSmall, color = colors.primary)
                     }
+                    Spacer(Modifier.height(6.dp))
+                    val track = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                    if (status.total > 0) {
+                        LinearProgressIndicator(progress = { (status.done.toFloat() / status.total).coerceIn(0f, 1f) },
+                            modifier = track, trackColor = colors.primaryContainer)
+                    } else LinearProgressIndicator(modifier = track, trackColor = colors.primaryContainer)
+                } else {
+                    Text(status.summary.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                 }
-                if (status.running) TextButton(onClick = onCancel) { Text("取消") }
-                else IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "关闭") }
             }
+            if (status.running) TextButton(onClick = onCancel) { Text("取消") }
+            else IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "关闭") }
         }
     }
 }
@@ -218,18 +228,31 @@ fun SelectionBar(
     allEnabled: Boolean,
     onAll: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(text, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (highlighted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = onSelected, enabled = selectedEnabled) { Text(selectedLabel, maxLines = 1) }
-            Button(onClick = onAll, enabled = allEnabled) { Text(allLabel, maxLines = 1) }
+    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            val stacked = maxWidth < 314.dp * LocalDensity.current.fontScale
+            val count: @Composable (Modifier) -> Unit = { modifier ->
+                Text(text, modifier, style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column {
+                if (stacked) count(Modifier.padding(bottom = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!stacked) count(Modifier.weight(1f))
+                    val action = if (stacked) Modifier.weight(1f) else Modifier
+                    val insets = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    val shape = RoundedCornerShape(14.dp)
+                    val primary = ButtonDefaults.buttonColors()
+                    val secondary = ButtonDefaults.filledTonalButtonColors()
+                    Button(onClick = onSelected, modifier = action, enabled = selectedEnabled, shape = shape,
+                        colors = if (highlighted) primary else secondary, contentPadding = insets) { Text(selectedLabel) }
+                    Button(onClick = onAll, modifier = action, enabled = allEnabled, shape = shape,
+                        colors = if (highlighted) secondary else primary, contentPadding = insets) { Text(allLabel) }
+                }
+            }
         }
     }
 }
@@ -241,7 +264,8 @@ fun FailuresDialog(status: DownloadStatus, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } },
         title = { Text("部分图片未下载") },
-        text = { Text((listOf(status.summary ?: "") + status.failures).joinToString("\n")) },
+        text = { Text((listOf(status.summary ?: "") + status.failures).joinToString("\n"),
+            Modifier.verticalScroll(rememberScrollState())) },
     )
 }
 
@@ -259,6 +283,7 @@ fun treeLabel(tree: Uri?): String? {
 fun SaveLocationDialog(tree: Uri?, onChange: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(painterResource(R.drawable.ic_gallery_folder), null, tint = MaterialTheme.colorScheme.primary) },
         confirmButton = { TextButton(onClick = { onDismiss(); onChange() }) { Text("更改位置") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
         title = { Text("保存位置") },

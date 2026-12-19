@@ -31,26 +31,36 @@ export function fill(element, ...children) {
   return element;
 }
 
-// Material Symbols paths (Apache License 2.0).
+// Custom icons in the same 24px view box. All but the four-point star use round strokes.
 const PATHS = {
-  back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",
-  refresh: "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
-  folder: "M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z",
-  check: "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
-  left: "M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z",
-  right: "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z",
-  plus: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
-  minus: "M19 13H5v-2h14v2z",
-  fit: "M5 15H3v4c0 1.1.9 2 2 2h4v-2H5v-4zM5 5h4V3H5c-1.1 0-2 .9-2 2v4h2V5zm14-2h-4v2h4v4h2V5c0-1.1-.9-2-2-2zm0 16h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4z",
-  close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
-  install: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
+  back: "M20 12H4m7-7-7 7 7 7",
+  refresh: "M4 10a8 8 0 0 1 13.8-3.4L20 9m0-5v5h-5m5 5a8 8 0 0 1-13.8 3.4L4 15m0 5v-5h5",
+  folder: "M3 8V6a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m0 2h18",
+  check: "M5 12l4 4 10-10",
+  left: "M15 6l-6 6 6 6",
+  right: "M9 6l6 6-6 6",
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  fit: "M9 4H4v5m0 6v5h5m6 0h5v-5m0-6V4h-5",
+  close: "M6 6l12 12m0-12L6 18",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2",
+  install: "M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3M16 3v10m-5-5 5 5 5-5",
+  search: "M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5",
+  grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  list: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
+  artists: "M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20v-1a5 5 0 0 1 5-4h4a5 5 0 0 1 5 4v1m1-15a3.7 3.7 0 0 1 0 7m1 3a5 5 0 0 1 4 5",
+  calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2-2v4m10-4v4m-14 3h18",
+  cards: "M8 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2zM4 17 2.5 6a2 2 0 0 1 1.8-2.4L14 2",
+  flip: "M4 9a8.5 8.5 0 0 1 16 0m0-5v5h-5M20 15a8.5 8.5 0 0 1-16 0m0 5v-5h5M12 9v6",
+  rotate: "M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5M10 9v5h5",
+  star: "M12 0C14 8 16 10 24 12C16 14 14 16 12 24C10 16 8 14 0 12C8 10 10 8 12 0Z",
 };
 
 export function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "icon");
+  svg.setAttribute("class", name === "star" ? "icon star" : "icon");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", PATHS[name]);
   svg.append(path);
@@ -111,3 +121,35 @@ export function notice(message, onRetry = null, alert = true) {
 }
 
 export const spinner = (small = false) => h("span", { class: small ? "spinner small" : "spinner", role: "progressbar", "aria-label": "加载中" });
+
+/** Keep the gallery navigable when a CDN image is unavailable. */
+export function artwork(className, fallback = "cards", lazy = true) {
+  const image = h("img", { alt: "", decoding: "async", loading: lazy ? "lazy" : "eager" });
+  image.addEventListener("error", () => image.classList.add("missing"));
+  image.addEventListener("load", () => image.classList.remove("missing"));
+  return h("span", { class: className }, icon(fallback), image);
+}
+
+export function setArtwork(element, uri) {
+  const image = element.querySelector("img");
+  if (!uri) image.removeAttribute("src");
+  else if (image.getAttribute("src") !== uri) image.src = uri;
+}
+
+/** The pack and card screens share the same selection and download controls. */
+export function selectionBar({ clear, downloadSelected, downloadAll }) {
+  const text = h("span", { class: "selection-text", role: "status" });
+  const reset = h("button", { type: "button", class: "text-button", text: "清空选择", onclick: clear });
+  const selected = h("button", { class: "button", type: "button", onclick: downloadSelected }, icon("download"), "下载已选");
+  const all = h("button", { class: "button", type: "button", onclick: downloadAll }, icon("download"), "全部下载");
+  const el = h("div", { class: "selection-bar" },
+    h("div", { class: "selection-summary" }, text, reset), h("div", { class: "actions" }, selected, all));
+  function update(label, chosen, available, busy) {
+    if (text.textContent !== label) text.textContent = label;
+    reset.hidden = !chosen;
+    selected.disabled = !chosen || busy;
+    all.disabled = !available || busy;
+    all.classList.toggle("outline", !!chosen);
+  }
+  return { el, update };
+}

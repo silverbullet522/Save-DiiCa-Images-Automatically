@@ -161,3 +161,11 @@ export const togglePack = (artistKey, packId) => toggle(state.selectedPacks, art
 export const toggleItem = (packId, itemId) => toggle(state.selectedItems, packId, itemId);
 export const selectedPacks = (artistKey) => state.selectedPacks.get(artistKey) ?? new Set();
 export const selectedItems = (packId) => state.selectedItems.get(packId) ?? new Set();
+
+export function clearSelectedPacks(artistKey) {
+  if (state.selectedPacks.delete(artistKey)) emit();
+}
+
+export function clearSelectedItems(packId) {
+  if (state.selectedItems.delete(packId)) emit();
+}

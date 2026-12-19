@@ -8,14 +8,54 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from app import decode_preview_image, format_public_date
-from gallery_ui import (PEYTON_ID, DetailState, DownloaderApp, ImageSlot, clamp_view,
+from gallery_art import stage_background
+from gallery_ui import (PEYTON_ID, DetailState, DownloaderApp, ImageSlot, asset_path, clamp_view,
                         colorref, compact_title, fit_zoom, item_matches, order_artists, sort_packs,
-                        order_rarities, preview_uris, slider_position, slider_zoom,
+                        order_rarities, preview_uris, search_artists, slider_position, slider_zoom,
                         thumb_span, zoom_at, zoom_limits)
 from downloader import Artist, Collection, Item, SOURCES
 
 
+class GalleryTests(unittest.TestCase):
+    def test_search_normalizes_width_case_and_whitespace_without_reordering(self):
+        artists = order_artists([
+            Artist(SOURCES["DiiCa"], PEYTON_ID, "ペイトン 尚未"),
+            Artist(SOURCES["Liella"], "a", "Liella! Collection"),
+            Artist(SOURCES["DiiCa"], "b", "LiSA"),
+        ])
+        self.assertEqual(search_artists(artists, " ﾍﾟｲﾄﾝ尚 "), artists[:1])
+        self.assertEqual(search_artists(artists, "Ｌ　i"), artists[1:])
+        self.assertEqual(search_artists(artists, "   "), artists)
+        self.assertEqual(search_artists(artists, "unknown"), [])
+
+    def test_stage_artwork_at_small_and_large_window_sizes(self):
+        for size in [(814, 144), (1600, 192)]:
+            stage = stage_background(*size, asset_path("collection-stage.webp"))
+            self.assertEqual(stage.size, size)
+            self.assertGreater(stage.getpixel((5, 5))[0], 200)
+
+
 class PreviewTests(unittest.TestCase):
+    def test_rotation_is_clockwise_refits_and_preserves_original(self):
+        app = DownloaderApp.__new__(DownloaderApp)
+        app.modal = object()
+        app.preview_surface = Mock()
+        app._render_preview = Mock()
+        original = Image.new("RGB", (3, 5))
+        original.putpixel((0, 0), (255, 0, 0))
+        app.preview_source = original
+        app.preview_final = True
+        app.preview_fit_mode = False
+        app.preview_image_data = b"unchanged"
+        app._rotate_preview()
+        self.assertEqual(app.preview_source.size, (5, 3))
+        self.assertEqual(app.preview_source.getpixel((4, 0)), (255, 0, 0))
+        self.assertTrue(app.preview_fit_mode)
+        for _ in range(3):
+            app._rotate_preview()
+        self.assertEqual(app.preview_source, original)
+        self.assertEqual(app.preview_image_data, b"unchanged")
+
     def test_jpeg_cover_is_decoded_and_scaled(self):
         stream = io.BytesIO()
         Image.new("RGB", (1000, 600), "#276e7c").save(stream, format="JPEG")

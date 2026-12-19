@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,9 +21,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -32,6 +36,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +65,7 @@ fun PacksScreen(
     val selected = viewModel.selectedPacks[artistKey].orEmpty()
     val gridState = rememberLazyGridState()
     Scaffold(
-        topBar = { AppTopBar(artist?.name ?: "", onBack = onBack, onSaveLocation = actions.showSaveLocation) },
+        topBar = { AppTopBar("艺人卡包", onBack = onBack, onSaveLocation = actions.showSaveLocation) },
         bottomBar = {
             Column {
                 DownloadPanel(status, viewModel::cancelDownload, viewModel::dismissDownload)
@@ -95,11 +101,14 @@ fun PacksScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(56.dp))
+                val colors = MaterialTheme.colorScheme
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                    .background(Brush.horizontalGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)))
+                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ArtistAvatar(artist.name, artist.avatarUri, Modifier.size(72.dp))
                     Spacer(Modifier.width(14.dp))
                     SectionTitle(artist.name, when {
-                        packState.packs != null -> "${packs.size} 个卡包"
+                        packState.packs != null -> "共 ${packs.size} 个卡包"
                         packState.loading -> "正在读取卡包…"
                         else -> null
                     })
@@ -116,9 +125,13 @@ fun PacksScreen(
                 }
             }
             if (packState.loading) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                items(3) {
+                    Column {
+                        Placeholder(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO))
+                        Spacer(Modifier.height(12.dp))
+                        Placeholder(Modifier.fillMaxWidth(0.7f).height(18.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Placeholder(Modifier.fillMaxWidth(0.4f).height(12.dp))
                     }
                 }
             }
@@ -134,24 +147,29 @@ fun PacksScreen(
 private fun PackCard(pack: Collection, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit) {
     Card(
         onClick = onOpen,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = if (selected) BorderStroke(2.dp, Palette.Pink) else null,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (selected) BorderStroke(2.dp, Palette.Pink) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        AsyncImage(
-            model = pack.previewUri,
-            contentDescription = pack.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        )
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp)) {
-            Text(pack.title, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${formatPublicDate(pack.publishedAtMs)}  ·  ${pack.itemCount} 张", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                CheckCircle(selected, onToggle)
+        Box {
+            AsyncImage(
+                model = pack.previewUri,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            CheckCircle(selected, pack.title, onToggle, Modifier.align(Alignment.TopEnd))
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(pack.title, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TypeChip("${pack.itemCount} 张")
+                Text(formatPublicDate(pack.publishedAtMs), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

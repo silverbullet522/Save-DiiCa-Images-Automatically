@@ -1,9 +1,11 @@
 // 卡包详情: cover, facts, description, filters and the card grid, read 24 cards at a time.
 import { KIND_LABELS, formatPublicDate, orderRarities } from "../catalog.js";
-import { checkCircle, fill, h, notice, setChecked, spinner, syncList } from "../dom.js";
+import {
+  artwork, checkCircle, fill, h, icon, notice, selectionBar, setArtwork, setChecked, spinner, syncList,
+} from "../dom.js";
 import { startDownload, status } from "../download.js";
 import {
-  artist as findArtist, detailState, filterOf, pack as findPack, packList, requestNextPage, requestPacks,
+  artist as findArtist, clearSelectedItems, detailState, filterOf, pack as findPack, packList, requestNextPage, requestPacks,
   selectedItems, setFilter, state, toggleItem, visibleItems,
 } from "../state.js";
 
@@ -15,7 +17,7 @@ export const gridImageUri = (item, tileWidthPx) =>
 
 export function detailView({ artistKey, packId, openCard }) {
   const missing = h("div", { class: "center-row" });
-  const cover = h("img", { alt: "", decoding: "async" });
+  const cover = artwork("cover detail-cover", "cards", false);
   const title = h("h1", { class: "detail-title" });
   const date = h("span", { class: "fact-value" });
   const count = h("span", { class: "fact-value" });
@@ -33,34 +35,32 @@ export function detailView({ artistKey, packId, openCard }) {
   const footer = h("div", { class: "list-footer" });
   const body = h("div", { class: "detail-body" },
     h("div", { class: "detail-head" },
-      h("span", { class: "cover detail-cover" }, cover),
+      cover,
       h("div", { class: "detail-info" },
         title,
         h("div", { class: "facts" },
-          h("div", { class: "fact" }, h("span", { class: "fact-name", text: "公开日期" }), date),
-          h("div", { class: "fact" }, h("span", { class: "fact-name", text: "卡片" }), count)),
+          h("div", { class: "fact" }, h("span", { class: "fact-name" }, icon("calendar"), "公开日期"), date),
+          h("div", { class: "fact" }, h("span", { class: "fact-name" }, icon("cards"), "卡片"), count)),
         h("hr"),
         h("h2", { class: "minor-title", text: "介绍" }),
         description, more)),
-    h("div", { class: "cards-head" }, h("h2", { class: "section-title small", text: "卡片" }), loaded),
+    h("div", { class: "cards-head" }, h("h2", { class: "section-title small" }, icon("star"), "卡片"), loaded),
     filters, grid, footer);
   const el = h("section", { class: "view detail" }, missing, body);
 
-  const selectionText = h("span", { class: "selection-text" });
-  const downloadSelected = h("button", { class: "button outline", type: "button", text: "下载选中" });
-  const downloadAll = h("button", { class: "button", type: "button", text: "全部下载" });
-  const bar = h("div", { class: "selection-bar" }, selectionText, h("div", { class: "actions" }, downloadSelected, downloadAll));
-
   const current = () => findPack(artistKey, packId);
   const shown = () => detailState(packId).header?.collection ?? current();
-  downloadSelected.onclick = () => {
-    const detail = detailState(packId);
-    const chosen = detail.items.filter((item) => selectedItems(packId).has(item.id));
-    if (chosen.length) startDownload({ pack: shown(), items: chosen, context: [...detail.items] });
-  };
-  downloadAll.onclick = () => {
-    if (shown()) startDownload({ packs: [shown()] });
-  };
+  const bar = selectionBar({
+    clear: () => clearSelectedItems(packId),
+    downloadSelected() {
+      const detail = detailState(packId);
+      const chosen = detail.items.filter((item) => selectedItems(packId).has(item.id));
+      if (chosen.length) startDownload({ pack: shown(), items: chosen, context: [...detail.items] });
+    },
+    downloadAll() {
+      if (shown()) startDownload({ packs: [shown()] });
+    },
+  });
 
   let tileWidth = 0;
   const measure = () => {
@@ -84,20 +84,19 @@ export function detailView({ artistKey, packId, openCard }) {
   }
 
   function tile(item) {
-    const image = h("img", { alt: "", loading: "lazy", decoding: "async" });
-    const check = checkCircle(() => toggleItem(packId, item.id), "选择卡片");
-    return h("a", { class: "card-tile", href: "#", onclick: (event) => { event.preventDefault(); openCard(items.get(event.currentTarget.dataset.key)); } },
-      h("span", { class: "card-image" }, image, check),
-      h("span", { class: "card-title" }),
-      h("span", { class: "card-meta" }, h("span", { class: "rarity" }), h("span", { class: "type-chip" })));
+    const check = checkCircle(() => toggleItem(packId, item.id), `选择卡片 ${item.title}`);
+    return h("article", { class: "card-tile" },
+      h("button", { type: "button", class: "tile-content", onclick: () => openCard(items.get(String(item.id))) },
+        artwork("card-image"),
+        h("span", { class: "card-title" }),
+        h("span", { class: "card-meta" }, h("span", { class: "rarity" }), h("span", { class: "type-chip" }))),
+      check);
   }
 
   function updateTile(element, item) {
     items.set(String(item.id), item);
     if (!tileWidth) measure();
-    const image = element.querySelector("img");
-    if (!image.getAttribute("src")) image.src = gridImageUri(item, tileWidth || 300);
-    image.alt = item.title;
+    if (!element.querySelector("img").getAttribute("src")) setArtwork(element, gridImageUri(item, tileWidth || 300));
     element.querySelector(".card-title").textContent = item.title;
     element.querySelector(".rarity").textContent = item.rarity ?? "";
     const kind = element.querySelector(".type-chip");
@@ -108,11 +107,13 @@ export function detailView({ artistKey, packId, openCard }) {
     setChecked(element.querySelector(".check"), selected);
   }
 
-  function filterRow(name, options, chosen, label, select) {
-    return h("div", { class: "filter-row" }, h("span", { class: "filter-name", text: name }),
-      h("div", { class: "chips" }, options.map((option) => h("button", {
-        class: `chip${option === chosen ? " selected" : ""}`, type: "button", "aria-pressed": String(option === chosen),
-        text: option == null ? "全部" : label(option), onclick: () => select(option),
+  function filterRow(name, field, options, label) {
+    return h("div", { class: "filter-row", role: "group", "aria-label": name },
+      h("span", { class: "filter-name", text: name }),
+      h("div", { class: "chips" }, [null, ...options].map((option) => h("button", {
+        class: "chip", type: "button", dataset: { field, value: option ?? "" },
+        text: option == null ? "全部" : label(option),
+        onclick: () => setFilter(packId, { ...filterOf(packId), [field]: option }),
       }))));
   }
 
@@ -120,14 +121,16 @@ export function detailView({ artistKey, packId, openCard }) {
   function updateFilters(detail, filter) {
     const kinds = Object.keys(KIND_LABELS).filter((kind) => detail.items.some((item) => item.kind === kind));
     const rarities = orderRarities(detail.items.map((item) => item.rarity));
-    const key = JSON.stringify([kinds, rarities, filter]);
-    if (key === filterKey) return;
-    filterKey = key;
-    fill(filters,
-      kinds.length ? filterRow("类型", [null, ...kinds], filter.kind, (kind) => KIND_LABELS[kind] ?? kind,
-        (kind) => setFilter(packId, { ...filter, kind })) : null,
-      rarities.length > 1 ? filterRow("稀有度", [null, ...rarities], filter.rarity, (rarity) => rarity,
-        (rarity) => setFilter(packId, { ...filter, rarity })) : null);
+    const key = JSON.stringify([kinds, rarities]);
+    if (filterKey !== key) {
+      filterKey = key;
+      fill(filters,
+        kinds.length ? filterRow("类型", "kind", kinds, (kind) => KIND_LABELS[kind]) : null,
+        rarities.length > 1 ? filterRow("稀有度", "rarity", rarities, (rarity) => rarity) : null);
+    }
+    for (const chip of filters.querySelectorAll(".chip")) {
+      setChecked(chip, chip.dataset.value === (filter[chip.dataset.field] ?? ""));
+    }
   }
 
   const nearEnd = () => footer.getBoundingClientRect().top < window.innerHeight + 800;
@@ -154,9 +157,7 @@ export function detailView({ artistKey, packId, openCard }) {
           : list.error ? notice(`卡包列表读取失败：${list.error}`, () => requestPacks(artistKey))
             : h("p", { class: "muted", text: "找不到这个卡包。" }));
       missing.hidden = false;
-      selectionText.textContent = "";
-      downloadSelected.disabled = true;
-      downloadAll.disabled = true;
+      bar.update("", 0, false, status.running);
       return;
     }
     missing.hidden = true;
@@ -164,7 +165,7 @@ export function detailView({ artistKey, packId, openCard }) {
     if (!detail.items.length && !detail.loading && !detail.complete && !detail.error) requestNextPage(collection);
     const pack = shown();
     const coverUri = collection.previewUri ?? detail.header?.coverUri;
-    if (coverUri && cover.getAttribute("src") !== coverUri) cover.src = coverUri;
+    setArtwork(cover, coverUri);
     title.textContent = pack.title;
     date.textContent = formatPublicDate(pack.publishedAtMs);
     count.textContent = `${pack.itemCount} 张`;
@@ -195,9 +196,7 @@ export function detailView({ artistKey, packId, openCard }) {
     }
 
     const chosen = detail.items.filter((item) => selectedItems(packId).has(item.id)).length;
-    selectionText.textContent = `已选 ${chosen} 张卡片`;
-    downloadSelected.disabled = chosen === 0 || status.running;
-    downloadAll.disabled = status.running;
+    bar.update(`已选 ${chosen} 张卡片`, chosen, true, status.running);
   }
 
   function destroy() {
@@ -205,5 +204,5 @@ export function detailView({ artistKey, packId, openCard }) {
     resize.disconnect();
   }
 
-  return { el, update, destroy, title: () => shown()?.title ?? "", bar };
+  return { el, update, destroy, title: () => shown()?.title ?? "", bar: bar.el };
 }

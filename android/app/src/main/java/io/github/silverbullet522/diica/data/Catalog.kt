@@ -1,5 +1,6 @@
 package io.github.silverbullet522.diica.data
 
+import java.text.Normalizer
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -34,6 +35,14 @@ fun orderArtists(artists: List<Artist>): List<ArtistRecord> {
         else -> 3
     }
     return records.values.sortedWith(compareBy({ rank(it) }, { if (rank(it) < 3) "" else it.name.lowercase() }))
+}
+
+/** Search display names without changing their spelling or catalog order. */
+fun filterArtists(artists: List<ArtistRecord>, query: String): List<ArtistRecord> {
+    fun normalized(text: String) =
+        Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase().filterNot { it.isWhitespace() }
+    val term = normalized(query)
+    return if (term.isEmpty()) artists else artists.filter { term in normalized(it.name) }
 }
 
 /** Newest public date first; undated packs last. */

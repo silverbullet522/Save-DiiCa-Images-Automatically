@@ -6,14 +6,16 @@
 
 | 目录 / 文件 | 内容 |
 | --- | --- |
-| `downloader.py`、`gallery_ui.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
+| `downloader.py`、`gallery_ui.py`、`gallery_art.py`、`app.py` | Windows 版（Python + Tkinter，打包为单文件 EXE） |
 | `android/` | 安卓版（Kotlin + Jetpack Compose） |
 | `web/` | 网页版（原生 JavaScript 模块，无需构建，可安装为 PWA） |
 | `tests/` | Windows 版单元测试 |
 | `tools/` | 图标、字体生成脚本，以及抓包分析工具 |
-| `assets/` | Windows 版图标与打包字体 |
+| `assets/` | Windows 版图标、打包字体与首页插画 |
 
 三个版本的接口请求、文件命名、卡背与跳过规则相同，修改时请同步：`downloader.py` ↔ `android/.../data`、`android/.../download` ↔ `web/js`。
+
+首页插画使用同一份 WebP。替换 `assets/collection-stage.webp` 时，也请同步 `web/icons/collection-stage.webp` 和 `android/app/src/main/res/drawable-nodpi/collection_stage.webp`。网页和安卓可分别独立部署和构建。
 
 ## 数据来源
 
@@ -72,6 +74,8 @@ python -m http.server 8765 -d web   # 打开 http://localhost:8765/
 - 推送到 `main` 且 `web/` 有改动时，GitHub Actions（`.github/workflows/deploy-web.yml`）先运行测试，再发布到 GitHub Pages。仓库需在 Settings → Pages 把 Source 设为 “GitHub Actions”。
 
 ## 发布新版本
+
+发布前同步修改 `assets/windows-version.txt` 和 `android/app/build.gradle.kts` 中的版本号，并递增 Android 的 `versionCode`。使用纯数字版本标签（例如 `1.1.0`）时，将本地构建的 EXE 和签名 APK 一起上传到对应的 GitHub Release。使用带 `v` 前缀的标签时，也可以让工作流构建 Windows 版。
 
 1. 推送 `v*` 标签（例如 `v2.0.0`）：GitHub Actions（`build-windows.yml`）运行测试、构建 EXE，并创建同名 Release 附上 `DiiCaDownloader.exe`。
 2. APK 需要本地的签名密钥，请在本地运行 `assembleRelease`，把 APK 改名为 `DiiCaDownloader.apk` 后上传到同一个 Release。

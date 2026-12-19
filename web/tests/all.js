@@ -1,4 +1,5 @@
 import "./naming.test.js";
+import "./gallery.test.js";
 import "./api.test.js";
 import "./downloader.test.js";
 

@@ -5,6 +5,7 @@ import io.github.silverbullet522.diica.data.Collection
 import io.github.silverbullet522.diica.data.Item
 import io.github.silverbullet522.diica.data.PEYTON_ID
 import io.github.silverbullet522.diica.data.Sources
+import io.github.silverbullet522.diica.data.filterArtists
 import io.github.silverbullet522.diica.data.formatPublicDate
 import io.github.silverbullet522.diica.data.itemMatches
 import io.github.silverbullet522.diica.data.orderArtists
@@ -45,6 +46,31 @@ class CatalogAndNamingTest {
         fun pack(id: String, date: Long?) = Collection(Sources.DiiCa, id, id, "a", "alpha", 1, date)
         assertEquals(listOf("new", "old", "undated"),
             sortPacks(listOf(pack("undated", null), pack("old", 1000), pack("new", 3000))).map { it.id })
+    }
+
+    @Test
+    fun artistSearchPreservesDisplayNamesAndCatalogOrder() {
+        val artists = orderArtists(listOf(
+            Artist(Sources.DiiCa, "b", "Ｌｉｖｅ"),
+            Artist(Sources.Liyuu, Sources.Liyuu.artistId!!, "Liyuu"),
+            Artist(Sources.Liella, Sources.Liella.artistId!!, "Liella! Collection"),
+        ))
+        assertEquals(listOf("LIELLA", "LIYUU", "Ｌｉｖｅ"), filterArtists(artists, "　ｌI ").map { it.name })
+        assertEquals(listOf("Ｌｉｖｅ"), filterArtists(artists, "ive").map { it.name })
+        assertEquals(artists, filterArtists(artists, "　 "))
+        assertTrue(filterArtists(artists, "missing").isEmpty())
+    }
+
+    @Test
+    fun artistSearchHandlesHalfWidthKanaAndUpdatesAsArtistsArrive() {
+        val artists = orderArtists(listOf(
+            Artist(Sources.DiiCa, PEYTON_ID, "ペイトン尚未"),
+            Artist(Sources.DiiCa, "a", "他の 人"),
+        ))
+        assertTrue(filterArtists(emptyList(), "ﾍﾟｲﾄﾝ").isEmpty())
+        assertEquals(PEYTON_ID, filterArtists(artists, "ﾍﾟｲﾄﾝ").single().id)
+        assertEquals(PEYTON_ID, filterArtists(artists, "尚未").single().id)
+        assertEquals("a", filterArtists(artists, "他　の人").single().id)
     }
 
     @Test
